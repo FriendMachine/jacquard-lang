@@ -3328,6 +3328,99 @@ let export_cmd file out prelude syntax =
                             (Printf.sprintf "cannot publish export atomically: %s" message);
                         ]))))
 
+let export_lean_cmd file out_opt module_name entries prelude syntax =
+  match read_export_source file with
+  | Error ds -> print_diags ds
+  | Ok source -> (
+      match open_ctx ~prelude ~store_dir:None with
+      | Error ds -> print_diags ds
+      | Ok (store, _ctx) -> (
+          let installed_decls = ref [] in
+          let installed_hashes = ref [] in
+          match
+            Frontend.walk ~coalesce_names:true ~on_parsed:print_warnings ~syntax ~file store source
+              ~before_resolve:(function
+                | Kernel.Expr _ ->
+                    Error
+                      [
+                        cli_diagnostic ~code:"E1405"
+                          (Printf.sprintf
+                             "%s: export-lean expects declarations only; found a top-level \
+                              expression"
+                             file);
+                      ]
+                | Kernel.Decl _ -> Ok ())
+              ~on_installed:(fun d hashes ->
+                installed_decls := d :: !installed_decls;
+                installed_hashes := hashes.Canon.decl_hash :: !installed_hashes;
+                Ok ())
+          with
+          | Error ds -> print_diags ds
+          | Ok () -> (
+              match Frontend.make_checker store with
+              | Error ds -> print_diags ds
+              | Ok cctx -> (
+                  let rec check_all = function
+                    | [] -> Ok ()
+                    | d :: rest -> (
+                        match Check.check_top cctx (Kernel.Decl d) with
+                        | Error ds -> Error ds
+                        | Ok { Check.warnings; _ } ->
+                            print_warnings warnings;
+                            check_all rest)
+                  in
+                  match check_all (List.rev !installed_decls) with
+                  | Error ds -> print_diags ds
+                  | Ok () -> (
+                      let roots_res =
+                        match entries with
+                        | [] -> Ok (List.rev !installed_hashes)
+                        | names ->
+                            let rec resolve_entries acc = function
+                              | [] -> Ok (List.rev acc)
+                              | n :: rest -> (
+                                  match Store.lookup_all store n with
+                                  | [] ->
+                                      Error
+                                        [
+                                          cli_diagnostic ~code:"E1405"
+                                            (Printf.sprintf "unknown export-lean entry `%s`" n);
+                                        ]
+                                  | e :: _ -> resolve_entries (e.Resolve.hash :: acc) rest)
+                            in
+                            resolve_entries [] names
+                      in
+                      match roots_res with
+                      | Error ds -> print_diags ds
+                      | Ok roots -> (
+                          let options = { Lean_export.module_name; source_label = Some file } in
+                          match Lean_export.export_decls cctx ~options ~roots with
+                          | Error ds -> print_diags ds
+                          | Ok lean_src -> (
+                              match out_opt with
+                              | None ->
+                                  print_string lean_src;
+                                  ok
+                              | Some out -> (
+                                  match Export.write_atomic_exclusive ~path:out lean_src with
+                                  | Ok () -> ok
+                                  | Error Export.Collision ->
+                                      print_diags
+                                        [
+                                          cli_diagnostic ~code:"E1301"
+                                            (Printf.sprintf
+                                               "export output %s already exists; choose a new path \
+                                                or remove it explicitly"
+                                               out);
+                                        ]
+                                  | Error (Export.Atomic_failure message) ->
+                                      print_diags
+                                        [
+                                          cli_diagnostic ~code:"E1303"
+                                            (Printf.sprintf "cannot publish export atomically: %s"
+                                               message);
+                                        ]))))))))
+
 (* --- build (native compilation, docs/native-plan.md task 67) --- *)
 
 (* The native back half shared by build and project build: bake each checked top expression's
@@ -3575,6 +3668,35 @@ let export_t =
     Term.(
       const (configure_diagnostics export_cmd)
       $ diagnostic_format_arg $ export_file_arg $ out_arg $ prelude_arg $ syntax_arg)
+
+let export_lean_t =
+  let opt_out =
+    Arg.(
+      value
+      & opt (some string) None
+      & info [ "o"; "output" ] ~docv:"OUT.lean"
+          ~doc:"Output .lean path (writes to stdout if omitted).")
+  in
+  let module_arg =
+    Arg.(
+      value & opt string "JacquardExport"
+      & info [ "module" ] ~docv:"NAME" ~doc:"Lean namespace for exported declarations.")
+  in
+  let entries_arg =
+    Arg.(
+      value & opt_all string []
+      & info [ "entry" ] ~docv:"NAME"
+          ~doc:"Export only the reachable closure of named declarations (repeatable).")
+  in
+  Cmd.v
+    (Cmd.info "export-lean"
+       ~doc:
+         "Export Tier 1 contract-fragment Jacquard declarations (pure total functions, ADTs, \
+          reader effects, and dist models) to a standalone Lean 4 file.")
+    Term.(
+      const (configure_diagnostics export_lean_cmd)
+      $ diagnostic_format_arg $ export_file_arg $ opt_out $ module_arg $ entries_arg $ prelude_arg
+      $ syntax_arg)
 
 let build_t =
   Cmd.v
@@ -4737,6 +4859,7 @@ let main =
       dist_diff_t;
       tiers_t;
       export_t;
+      export_lean_t;
       build_t;
       interface_t;
       review_t;

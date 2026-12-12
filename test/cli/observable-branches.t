@@ -84,6 +84,10 @@ Two payments in one call, in either order, and a version that pays twice.
   > charge(key) = match pay(key) { | Accepted -> "paid" | Rejected -> "declined" | Timeout -> "unknown" }
   > both(a, b) = { let y = charge(b); let x = charge(a); $"{a}:{x} {b}:{y}" }
   > EOF
+  $ cat > swap-body.jac <<'EOF'
+  > charge(key) = match pay(key) { | Accepted -> "paid" | Rejected -> "declined" | Timeout -> "unknown" }
+  > both(a, b) = { let y = charge(b); let x = charge(a); $"{a}:{y} {b}:{x}" }
+  > EOF
   $ cat > double-body.jac <<'EOF'
   > charge(key) =
   >   match pay(key) {
@@ -272,6 +276,34 @@ With the request key in the site, the conditions are named the same way in both 
   pay:b=3,pay:a=1 | a:declined b:unknown | applied=b | pay(b)=Timeout ; pay(a)=Rejected
   pay:b=3,pay:a=2 | a:unknown b:unknown | applied=b | pay(b)=Timeout ; pay(a)=Timeout
   pay:b=3,pay:a=3 | a:unknown b:unknown | applied=b,a | pay(b)=Timeout ; pay(a)=Timeout
+
+A version that charges b first and labels each result with the other key. Under the unkeyed site
+its sixteen values equal the old version's label for label, and with the key hidden so would its
+traces; under the keyed site the same condition gives a different value (`pay:a=1,pay:b=0` is
+`a:declined b:paid` in the old version above).
+
+  $ show swap-body.jac 'show-eager(explore.all(fn () -> eager-world(unkeyed, fn () -> both("a", "b"))))'
+  pay=0,pay=0 | a:paid b:paid | applied=b,a | pay(b)=Accepted ; pay(a)=Accepted
+  pay=0,pay=1 | a:paid b:declined | applied=b | pay(b)=Accepted ; pay(a)=Rejected
+  pay=0,pay=2 | a:paid b:unknown | applied=b | pay(b)=Accepted ; pay(a)=Timeout
+  pay=0,pay=3 | a:paid b:unknown | applied=b,a | pay(b)=Accepted ; pay(a)=Timeout
+  pay=1,pay=0 | a:declined b:paid | applied=a | pay(b)=Rejected ; pay(a)=Accepted
+  pay=1,pay=1 | a:declined b:declined | applied= | pay(b)=Rejected ; pay(a)=Rejected
+  pay=1,pay=2 | a:declined b:unknown | applied= | pay(b)=Rejected ; pay(a)=Timeout
+  pay=1,pay=3 | a:declined b:unknown | applied=a | pay(b)=Rejected ; pay(a)=Timeout
+  pay=2,pay=0 | a:unknown b:paid | applied=a | pay(b)=Timeout ; pay(a)=Accepted
+  pay=2,pay=1 | a:unknown b:declined | applied= | pay(b)=Timeout ; pay(a)=Rejected
+  pay=2,pay=2 | a:unknown b:unknown | applied= | pay(b)=Timeout ; pay(a)=Timeout
+  pay=2,pay=3 | a:unknown b:unknown | applied=a | pay(b)=Timeout ; pay(a)=Timeout
+  pay=3,pay=0 | a:unknown b:paid | applied=b,a | pay(b)=Timeout ; pay(a)=Accepted
+  pay=3,pay=1 | a:unknown b:declined | applied=b | pay(b)=Timeout ; pay(a)=Rejected
+  pay=3,pay=2 | a:unknown b:unknown | applied=b | pay(b)=Timeout ; pay(a)=Timeout
+  pay=3,pay=3 | a:unknown b:unknown | applied=b,a | pay(b)=Timeout ; pay(a)=Timeout
+  $ show swap-body.jac 'show-eager(explore.all(fn () -> eager-world(keyed, fn () -> both("a", "b"))))' > swap-keyed.txt
+  $ grep -c . swap-keyed.txt
+  16
+  $ grep 'pay:b=0,pay:a=1 ' swap-keyed.txt
+  pay:b=0,pay:a=1 | a:paid b:declined | applied=b | pay(b)=Accepted ; pay(a)=Rejected
 
 Fixture E. The retrying version has ten executions. With a limit of eight the exploration is
 capped, and today it returns nothing.

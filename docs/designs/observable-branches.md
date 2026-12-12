@@ -48,9 +48,14 @@ payment, and the report says the versions agree: no `pay` event is in it.
   Today's path label `site=index` already lists a path's choices in this order.
 - **Execution**: one root-to-leaf run of a version under the model. It has a path (its
   choices and the outcome index taken at each), a trace (§4) and a leaf (§6).
+- **Terminal value**: the value the entry call returned in that execution, as the model's
+  `return` clause receives it and before that clause changes it. What the model wraps around
+  it (its own state, a log it keeps) is the model's bookkeeping and is not compared; what the
+  program did to the world is in the trace.
 - **World**: an answer for every choice identity that could ever be asked. A version's
-  execution in a given world is unique: the program is deterministic apart from the model's
-  choices (§5 refuses anything else).
+  execution in a given world is unique: the program is deterministic apart from choices
+  (§5 refuses anything else). A program that calls `explore.branch` itself makes choices like
+  any other, outside any call.
 - **Condition**: a set of worlds in which both versions take one particular execution each.
   Conditions are what a stateful review counts and reports.
 
@@ -62,8 +67,8 @@ between the entry call and that model:
 - **What is an event.** A modeled operation performed inside the entry call that reaches the
   model's handler produces one `call` event: the operation's identity, its arguments, and its
   **response**, which is the value the model resumes that execution with. If the model's
-  clause finishes without resuming, the response is `abandoned` and the clause's value is the
-  execution's terminal value.
+  clause finishes without resuming, the response is `abandoned`, the entry call never returns,
+  and the execution's leaf is `stopped` with the clause's value (§6).
 - **What is not an event.** An operation the program handles itself, inside the entry call,
   never reaches the boundary and is not observed: it is the program's internal structure.
   Operations the model performs to do its job (`explore.branch`, its own state) are not
@@ -113,14 +118,23 @@ Three rules make choice identities mean the same thing in both trees:
 2. **Same question.** In a pair of executions, a choice identity both made must have been
    made while the model was answering the same call: the same operation identity and the same
    policy-compared arguments (or outside any call in both). Otherwise the pair is
-   **ambiguous**. An argument the policy excludes is not part of this check.
+   **ambiguous**. This check uses every argument, whatever the policy says: the arguments are
+   compared in memory, an excluded one is still never recorded, and the report names only the
+   choice identity and the operation. An argument that cannot be compared (`unsupported`)
+   makes the pair `inconclusive reason=unsupported`. Without this, a policy that hides an
+   account key would also hide a version that charges the wrong account (§10). An argument
+   that differs between versions by design (a request id) is declared in the request,
+   `question operation=<identity> skip=<position>`, and every rendering of the result lists
+   the skipped positions in its scope.
 3. **Determinism.** After the model, the case may need no effect other than `explore`. A
    random draw, a clock or a schedule the model does not answer is refused before anything
    runs, as `review run` refuses missing world configuration today.
 
 **Compatible executions.** An old execution and a new execution are compatible when every
-choice identity both made has the same outcome index in both. Under rules 1 and 3 every world
-selects exactly one execution in each complete tree, so:
+choice identity both made has the same outcome index in both. A choice with an empty outcome
+list ends its execution (`excluded`, §6), has no outcome index and takes no part in
+compatibility: the excluded execution stands for every world that reaches it. Under rules 1
+and 3 every world selects exactly one execution in each complete tree, so:
 
 - every world belongs to exactly one compatible pair, and every compatible pair holds at
   least one world: the compatible pairs are the conditions;
@@ -129,10 +143,13 @@ selects exactly one execution in each complete tree, so:
   the other).
 
 **Share.** Counting worlds equally, the share of a pair is the product of `1/n` over the
-choices either execution made, `n` being the size of that choice's outcome list. Shares are
+choices either execution made, `n` being the size of that choice's outcome list (an empty
+list contributes a factor of 1). Shares are
 exact fractions. Over two complete trees they sum to 1; the review checks this and reports
 the sum as `covered`. A sum other than 1 over complete, unconflicted trees means a version is
-not deterministic under the model, and the case is inconclusive. Share is a count of
+not deterministic under the model, and the case is inconclusive. Two executions of one tree
+with the same path (a model that resumes a continuation twice without `explore.branch`) are
+the same failure, found directly: the case is `inconclusive reason=unidentified-branch`. Share is a count of
 conditions, not a probability: probability-weighted review is separate work.
 
 ## 6. Leaves, pairs and verdicts
@@ -141,7 +158,8 @@ A leaf is one of:
 
 | leaf | meaning |
 |---|---|
-| `returned` | the execution finished with a terminal value |
+| `returned` | the entry call returned: the execution has a terminal value |
+| `stopped` | a model clause ended the execution without resuming; the leaf carries that clause's value |
 | `failed code=C` | the execution ended in a runtime failure |
 | `excluded` | the model reached a choice with an empty outcome list: it rules this situation out |
 
@@ -154,7 +172,13 @@ element: operation identity, compared arguments, compared response. A review may
 grouped by the rendering of that argument (events of operations with no such line form one
 further group), order is compared inside each group, and order between groups is ignored. As
 in `review run`, the terminal value is compared before the events, so a pair whose value and
-events both differ has kind `decision`.
+events both differ has kind `decision`. Two `stopped` leaves compare their clause values as
+terminal values; a `stopped` leaf and a `returned` leaf differ in value.
+
+Fields are compared as OBS.1 compares them (`docs/observation-policies.md` §4): two fields
+*certainly differ* when their recorded bytes differ, including two truncated fields whose kept
+prefixes differ; a comparison is *undecided* when a field is `unsupported` or truncated and
+nothing recorded tells the two apart.
 
 **Declared exceptions.** A reviewer who expects a change declares it, and each declaration is
 narrow:
@@ -165,10 +189,12 @@ allow value old=<data-v1> new=<data-v1>
 ```
 
 Either may end with `when site=<text> occurrence=<n> outcome=<data-v1>`, which limits it to
-pairs whose executions took that outcome. `insert` removes that side's events of that
+pairs in which at least one execution made that choice and every execution that made it took
+that outcome. `insert` removes that side's events of that
 operation before traces are compared. `value` accepts exactly that change of terminal value.
 A pair is `allowed` only when its exceptions account for every difference; a pair they
-account for in part is `differ`. The report lists every exception with the number of pairs
+account for in part is `differ`, with the kind of the first difference left over (value
+before events). The report lists every exception with the number of pairs
 that used it, so an exception that no pair needed is visible.
 
 **Pair verdict**, the first row that applies:
@@ -181,11 +207,12 @@ that used it, so an exception that no pair needed is visible.
 | exactly one `excluded` | `unmatched reason=excluded-one-side` |
 | both `failed` | `failed` |
 | exactly one `failed` | `differ kind=failure` |
-| a compared field is `unsupported`, or a field limit was reached | `inconclusive reason=unsupported` |
-| values and traces equal | `agree` |
-| every difference is covered by declared exceptions | `allowed` |
-| values differ | `differ kind=decision` |
-| traces differ | `differ kind=effect` |
+| a same-question argument is `unsupported` | `inconclusive reason=unsupported` |
+| values and traces equal, nothing undecided | `agree` |
+| every difference is covered by declared exceptions, nothing undecided | `allowed` |
+| values certainly differ, beyond the exceptions | `differ kind=decision` |
+| traces certainly differ, beyond the exceptions | `differ kind=effect` |
+| otherwise: nothing certainly differs and a comparison is undecided | `inconclusive reason=unsupported` |
 
 `pairs = agree + allowed + differ + failed + excluded + unmatched + inconclusive` always
 holds, and each tree's executions are counted separately, by leaf kind. No row counts toward
@@ -197,20 +224,23 @@ agreement except `agree`.
   execution (default 1,000). Per case: pairs (default 100,000). Per version: fuel, as in
   `review run`. Per field: the policy's byte limit.
 - **A limit never fails silently and never returns a wrong list.** A tree that reaches its
-  execution limit with work left, or runs out of fuel, is `capped` and keeps the executions
-  it finished, in traversal order. A tree whose search ends exactly at the limit is
+  execution limit with work left, runs out of fuel, or meets an execution with more events
+  than the event limit is `capped` there and keeps the executions it finished before that, in
+  traversal order. At the pair limit the first pairs in the order of §8 are kept. A tree whose search ends exactly at the limit is
   `complete`. (`explore.all` itself keeps today's contract: E0905 and no partial list.)
 - **Pairs of a capped tree are real.** Each finished execution is a real execution, so a
   `differ` found among them stands. What cannot be said is that nothing else differs: the
   `covered` sum is below 1, and the uncovered remainder is reported per side as `unexplored`.
 - **Case status.** `complete` when both trees are complete and `covered` is 1; `incomplete`
   when a tree is capped or the pair limit was reached; `inconclusive` when shares do not sum
-  to 1 over complete trees.
+  to 1 over complete trees or a tree has an unidentified branch; `sampled` when conditions
+  were sampled. Cases after a version's fuel runs out are counted `unrun`, as in `review run`.
 - **Review status and exit** follow `review run`: status `failed` when any execution failed,
   otherwise `sampled`, `exhaustive-incomplete` or `exhaustive-complete`; exit 0 only when
-  every case is complete and every pair is `agree`, `allowed` or `excluded`; 1 when any pair
-  is `differ`; 2 when nothing differs but a case is incomplete or a pair is `failed`,
-  `unmatched` or `inconclusive`; 3 when the request is refused before anything runs. No
+  every case is complete (or sampled, under the rule `review run` applies to a sampled domain)
+  and every pair is `agree`, `allowed` or `excluded`; 1 when any pair is `differ`; 2 when
+  nothing differs but a case is incomplete or inconclusive, or a pair is `failed`, `unmatched`
+  or `inconclusive`; 3 when the request is refused before anything runs. No
   rendering says the versions agree without its scope, nor while anything is unexplored,
   unmatched or inconclusive.
 - **Sampling.** Inputs may be sampled as in `review run`. Conditions may be sampled too: a
@@ -220,7 +250,7 @@ agreement except `agree`.
 
 ## 8. Witnesses and replay
 
-- **Order.** Executions are numbered in each tree's traversal order (depth first, outcomes in
+- **Order.** Executions are numbered from 0 in each tree's traversal order (depth first, outcomes in
   list order). Pairs are ordered by old execution number, then new. Differing pairs are
   grouped by kind; a group's witness is its first pair. The same request gives the same
   report bytes.
@@ -238,7 +268,10 @@ All fixtures use one effect: `pay(key)` returns `Accepted`, `Rejected` or `Timeo
 `lookup(key)` returns `Applied` or `NotApplied`. The **eager** model chooses a payment's
 hidden outcome when `pay` is called, at site `pay:<key>`, among `Done`, `Refused`,
 `LostBefore` (timeout, not applied) and `LostAfter` (timeout, applied); `lookup` reads its
-state. The **lazy** model chooses the reply at `pay:<key>` and decides at `settled:<key>`,
+state. Every fixture uses a policy that compares all arguments and the response
+(`arguments=all result=compare`), and the transcript in `test/cli/observable-branches.t`
+prints each tree named below except the old tree of F, which is the old tree of A on another
+key. The **lazy** model chooses the reply at `pay:<key>` and decides at `settled:<key>`,
 the first time `lookup` asks about a timed-out payment. The old version returns `"unknown"`
 on a timeout. The new version calls `lookup` and returns `"paid"` or `"declined"`.
 
@@ -282,6 +315,14 @@ answers `pay("a")` in the old version and `pay("b")` in the new. 0 `agree`. With
 the site, the 16 pairs are the 16 assignments of an outcome to each key, every terminal value
 is equal, and the traces differ only in the order of the two calls: 16 `differ kind=effect`
 under the default order, 16 `agree` with `correlate operation=<pay> argument=0`.
+
+The same-question rule reads the key even when the policy hides it. Take the unkeyed model, a
+policy that excludes argument 0 of `pay`, and a new version that charges `b` first and then
+labels each result with the other key. Its values and its recorded traces equal the old
+version's under every label sequence, and the two disagree in the world where `a` is refused
+and `b` is paid. The 16 pairs are `unmatched reason=ambiguous`, as above, because the rule
+compared the keys in memory; had it skipped excluded arguments the report would read 16
+`agree`.
 
 **E. Retries, repeated calls and a cap.** A version that retries a timed-out payment once,
 against old, eager model. Old has 4 executions and the retrying version 10.
@@ -332,7 +373,9 @@ is of unrelated executions.
    mostly unreachable) and one-to-one matching heuristics (no principled answer when one
    version asks more).
 3. **Ambiguity is detected, not declared.** A shared choice that answers different calls is
-   `unmatched`, never `agree` or `differ`. Rejected: trusting occurrence order alone, which
+   `unmatched`, never `agree` or `differ`, and the detection reads arguments the policy
+   excludes without recording them. Rejected: checking only policy-compared arguments, which
+   lets the usual privacy setting switch the rule off. Rejected: trusting occurrence order alone, which
    reports agreement for a version that attributes results to the wrong request.
 4. **The boundary is the model, and observation there is opt-in.** Rejected: making inner
    operations root events (it would change what every existing transcript means) and asking
@@ -341,9 +384,12 @@ is of unrelated executions.
    the review request, not the policy, so no policy identity changes.
 6. **The model's identity must be equal in both versions** in the first release. Mapping a
    model across a changed effect declaration needs an adapter contract and is left out.
-7. **Exceptions are exact and counted.** No wildcard values, no "ignore this operation's
+7. **The terminal value is the entry call's, not the model's.** Rejected: comparing what the
+   model's handler returns, which would make the model's own log order a difference between
+   versions that return the same value (D).
+8. **Exceptions are exact and counted.** No wildcard values, no "ignore this operation's
    arguments": a change the reviewer cannot state exactly is reported as a difference.
-8. **A capped tree keeps its finished executions for review, while `explore.all` keeps
+9. **A capped tree keeps its finished executions for review, while `explore.all` keeps
    E0905.** A test must never pass on a partial list; a review can report a difference it
    found and say what it did not cover.
 

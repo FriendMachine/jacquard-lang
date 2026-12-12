@@ -1541,7 +1541,7 @@ let explored_detail = function
   | Some (executions, complete) ->
       Printf.sprintf ", %d execution%s %s" executions
         (if executions = 1 then "" else "s")
-        (if complete then "explored, complete" else "explored, incomplete")
+        (if complete then "explored, complete" else "explored, capped")
 
 let render_outcome (t : totals) (o : outcome) : string list =
   match (o.verdict, o.note) with
@@ -1566,7 +1566,12 @@ let render_outcome (t : totals) (o : outcome) : string list =
       t.passed <- t.passed + 1;
       if o.cached then t.hits <- t.hits + 1 else t.ran <- t.ran + 1;
       [
-        Printf.sprintf "WARN %s: made no checks%s" o.display (if o.cached then " [cached]" else "");
+        (* TEST.7: a case that explored but checked nothing still says what it explored *)
+        Printf.sprintf "WARN %s: made no checks%s%s" o.display
+          (match explored_detail o.explored with
+          | "" -> ""
+          | detail -> " (" ^ String.sub detail 2 (String.length detail - 2) ^ ")")
+          (if o.cached then " [cached]" else "");
       ]
   | Some (Fail { soft; hard }), note -> (
       t.failed <- t.failed + 1;

@@ -1680,6 +1680,9 @@ let run_suite ?fuel ?alloc ?(ceilings = (None, None, None)) ~store ~ctx ~cctx ~a
           print_runtime_error e;
           exit_runtime
       | Ok test_run -> (
+          (* TEST.7: a bundle runs several suites on one evaluator; each suite answers only for
+             the explorations capped while it ran *)
+          let caps_at_start = Eval.capped_explorations ctx in
           let discovered = discover () in
           let test_hashes =
             List.map
@@ -1783,7 +1786,7 @@ let run_suite ?fuel ?alloc ?(ceilings = (None, None, None)) ~store ~ctx ~cctx ~a
                    (Warp.coverage_report store ~rings ~tests:test_hashes union));
               (* TEST.4: a capped exploration anywhere in the run fails it, even one whose
                  failure a program caught before any test could see it (a memoised value) *)
-              let capped = Eval.capped_explorations ctx in
+              let capped = Eval.capped_explorations ctx - caps_at_start in
               if capped > 0 then
                 Printf.printf
                   "FAIL %d exploration%s stopped at the execution limit during this run (E0905)\n"

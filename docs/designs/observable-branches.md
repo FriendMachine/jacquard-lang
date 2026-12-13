@@ -70,8 +70,8 @@ between the entry call and that model:
   execution that happens. A model that threads state returns a function from its clause and
   invokes the continuation later; that is a response like any other. A call is **pending**
   from the moment it reaches the model until its continuation is invoked. If the execution
-  ends with a call still pending, that call's response is `abandoned`, the entry call never
-  returned, and the leaf is `stopped` (§6).
+  ends normally with a call still pending, that call's response is `abandoned`, the entry call
+  never returned, and the leaf is `stopped` (§6); a failure or an exclusion keeps its own leaf.
 - **What is not an event.** An operation the program handles itself, inside the entry call,
   never reaches the boundary and is not observed: it is the program's internal structure.
   Operations the model performs to do its job (`explore.branch`, its own state) are not
@@ -121,10 +121,12 @@ Three rules make choice identities mean the same thing in both trees:
 2. **Same question.** A choice belongs to the most recent call that is pending when it is
    made, or to no call when none is pending. In a pair of executions, a choice identity both
    made must belong to the same call in both: the same operation identity and the same
-   arguments, or no call in both. The two calls **certainly differ** when the operation
-   identities differ or some argument is supported data in both and renders differently; the
-   pair is then **ambiguous**. When nothing certainly differs and some argument is
-   `unsupported`, the pair is `inconclusive reason=unsupported`. This check uses every
+   arguments, or no call in both. The two sides **certainly differ** when one is a call and the
+   other is no call, when the operation identities differ, or when some argument renders
+   differently as OBS.1 judges it (supported data against different data, data against
+   `unsupported`, or two different unsupported kinds); the pair is then **ambiguous**. When nothing certainly differs and some argument is
+   the same unsupported kind in both, the pair is `inconclusive reason=unsupported`, whatever
+   its leaves are. This check uses every
    argument in full, whatever the policy and its byte limit say: the arguments are compared in
    memory, an excluded one is still never recorded, and the report names only the choice
    identity and the operation, so an `ambiguous` verdict tells a reader that some argument
@@ -156,7 +158,8 @@ exact fractions. Over two complete trees they sum to 1; the review checks this a
 the sum as `covered`. A sum other than 1 over complete, unconflicted trees means a version is
 not deterministic under the model, and the case is inconclusive. Two executions of one tree
 with the same path (a model that resumes a continuation twice without `explore.branch`) are
-the same failure, found directly: the case is `inconclusive reason=unidentified-branch`. Share is a count of
+the same failure, found directly: the case is `inconclusive reason=unidentified-branch` and
+none of its pairs is judged, since such a call has no single response. Share is a count of
 conditions, not a probability: probability-weighted review is separate work.
 
 ## 6. Leaves, pairs and verdicts
@@ -214,13 +217,13 @@ that used it, so an exception that no pair needed is visible.
 | pair | verdict |
 |---|---|
 | a conflicted choice in either execution | `inconclusive reason=conflict` |
-| a shared choice belongs to calls that certainly differ | `unmatched reason=ambiguous` |
+| a shared choice belongs to a call on one side and to no call, or a certainly different call, on the other | `unmatched reason=ambiguous` |
+| a shared choice's calls do not certainly differ, and an argument is `unsupported` | `inconclusive reason=unsupported` |
 | both `excluded` | `excluded` |
 | exactly one `excluded` | `unmatched reason=excluded-one-side` |
 | both `failed` | `failed` |
 | exactly one `failed` | `differ kind=failure` |
-| a shared choice's calls do not certainly differ, and an argument is `unsupported` | `inconclusive reason=unsupported` |
-| values and traces equal, nothing undecided | `agree` |
+| values and traces equal with no exception applied, nothing undecided | `agree` |
 | every certain difference is covered by declared exceptions, nothing undecided | `allowed` |
 | values certainly differ, beyond the exceptions | `differ kind=decision` |
 | traces certainly differ, beyond the exceptions | `differ kind=effect` |
@@ -246,8 +249,9 @@ agreement except `agree`.
 - **Case status.** `complete` when both trees are complete and `covered` is 1; `incomplete`
   when a tree is capped or the pair limit was reached; `inconclusive` when shares do not sum
   to 1 over complete trees or a tree has an unidentified branch; `sampled` when conditions
-  were sampled. When several apply, the first of `inconclusive`, `incomplete`, `sampled`
-  wins. A case with a conflicted choice is `inconclusive` and reports no `covered` sum, since
+  were sampled. When several apply, the first of `incomplete`, `inconclusive`, `sampled`
+  wins, so a `covered` sum below 1 is `inconclusive` only when no limit explains it. At the
+  pair limit the remainder is reported as `unexplored side=pairs`. A case with a conflicted choice is `inconclusive` and reports no `covered` sum, since
   the conflicted choice has no one outcome count. Cases after a version's fuel runs out are counted `unrun`, as in `review run`.
 - **Review status and exit** follow `review run`: status `failed` when any execution failed,
   otherwise `sampled`, `exhaustive-incomplete` or `exhaustive-complete`; exit 0 only when

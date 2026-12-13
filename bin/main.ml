@@ -68,7 +68,7 @@ let diagnostic_summary = function
   | "E1007" -> "Relational runs cannot be called equal"
   | "E1016" -> "Exploration recording cannot proceed"
   | "E1017" -> "Test scaffold cannot be generated"
-  | "E1020" -> "The test report cannot be written"
+  | "E1020" -> "The report cannot be written"
   | "E1101" -> "Program is outside the native v1 compilation subset"
   | "E1102" -> "Program requires the interpreter tier"
   | "E1103" -> "Native build could not complete"
@@ -108,7 +108,7 @@ let diagnostic_next_step = function
       "Pass one .jac file of declarations that checks, declares a `multi` effect, and binds no \
        name the scaffold defines or relies on; any diagnostics after this one say what failed."
   | "E1020" ->
-      "Pass --report a new file path in an existing directory, different from every test file."
+      "Pass --report a new file path in an existing directory, different from every input file."
   | "E1101" -> "Run the program with the interpreter or rewrite the unsupported construct."
   | "E1102" -> "Run this program with the interpreter."
   | "E1103" -> "Correct the native toolchain or build input and try again."
@@ -1862,57 +1862,59 @@ let run_suite ?(strict = false) ?report ?fuel ?alloc ?(ceilings = (None, None, N
                   if code = ok then exit_diags else code
               | _ -> code)))
 
+(* TEST.6, REV.5: a report left by an earlier run must not be read as this run's; the path is
+   checked before anything runs, because the old file is removed first *)
+let report_path_refusal ~inputs ~input_kind ~cache path =
+  (* a path that need not exist yet: its directory resolved, its last name kept *)
+  let normal p =
+    let rec strip p =
+      if String.length p > 1 && p.[String.length p - 1] = '/' then
+        strip (String.sub p 0 (String.length p - 1))
+      else p
+    in
+    let p = strip p in
+    let dir = Filename.dirname p in
+    Filename.concat
+      (try Unix.realpath dir with Unix.Unix_error _ | Sys_error _ -> dir)
+      (Filename.basename p)
+  in
+  let same a b =
+    a = b
+    || normal a = normal b
+    || try Unix.realpath a = Unix.realpath b with Unix.Unix_error _ | Sys_error _ -> false
+  in
+  if List.exists (same path) inputs then
+    Some (Printf.sprintf "%s is %s; the report would replace it" path input_kind)
+  else if Sys.file_exists path && Sys.is_directory path then Some (path ^ " is a directory")
+  else if match cache with Some dir -> same path dir | None -> false then
+    Some (path ^ " is the cache directory")
+  else if
+    match Unix.lstat path with
+    | { Unix.st_kind = Unix.S_REG; _ } -> false
+    | _ -> true
+    | exception Unix.Unix_error _ -> false
+  then Some (path ^ " exists and is not a regular file; the report would replace it")
+  else
+    let dir = Filename.dirname path in
+    if path = "" then Some "the report path is empty"
+    else if not (Sys.file_exists dir && Sys.is_directory dir) then
+      Some (Printf.sprintf "%s: the directory %s does not exist" path dir)
+    else
+      (* writing is tried now, so a path that cannot be written is refused before any
+               test runs; nothing is left behind until the suite reaches its summary *)
+      try
+        if Sys.file_exists path then Sys.remove path;
+        close_out (open_out path);
+        Sys.remove path;
+        None
+      with Sys_error message -> Some message
+
 let test_cmd ?(strict = false) ?report files allows prelude cache_dir no_cache coverage seed samples
     exhaustive budget schedules fuel alloc ceilings =
-  (* TEST.6: a report left by an earlier run must not be read as this run's; the path is
-     checked before anything runs, because the old file is removed first *)
   let report_refusal =
-    match report with
-    | None -> None
-    | Some path -> (
-        (* a path that need not exist yet: its directory resolved, its last name kept *)
-        let normal p =
-          let rec strip p =
-            if String.length p > 1 && p.[String.length p - 1] = '/' then
-              strip (String.sub p 0 (String.length p - 1))
-            else p
-          in
-          let p = strip p in
-          let dir = Filename.dirname p in
-          Filename.concat
-            (try Unix.realpath dir with Unix.Unix_error _ | Sys_error _ -> dir)
-            (Filename.basename p)
-        in
-        let same a b =
-          a = b
-          || normal a = normal b
-          || try Unix.realpath a = Unix.realpath b with Unix.Unix_error _ | Sys_error _ -> false
-        in
-        if List.exists (same path) files then
-          Some (path ^ " is one of the test files; the report would replace it")
-        else if Sys.file_exists path && Sys.is_directory path then Some (path ^ " is a directory")
-        else if (not no_cache) && same path (Option.value cache_dir ~default:"test-cache") then
-          Some (path ^ " is the cache directory")
-        else if
-          match Unix.lstat path with
-          | { Unix.st_kind = Unix.S_REG; _ } -> false
-          | _ -> true
-          | exception Unix.Unix_error _ -> false
-        then Some (path ^ " exists and is not a regular file; the report would replace it")
-        else
-          let dir = Filename.dirname path in
-          if path = "" then Some "the report path is empty"
-          else if not (Sys.file_exists dir && Sys.is_directory dir) then
-            Some (Printf.sprintf "%s: the directory %s does not exist" path dir)
-          else
-            (* writing is tried now, so a path that cannot be written is refused before any
-               test runs; nothing is left behind until the suite reaches its summary *)
-            try
-              if Sys.file_exists path then Sys.remove path;
-              close_out (open_out path);
-              Sys.remove path;
-              None
-            with Sys_error message -> Some message)
+    Option.bind report
+      (report_path_refusal ~inputs:files ~input_kind:"one of the test files"
+         ~cache:(if no_cache then None else Some (Option.value cache_dir ~default:"test-cache")))
   in
   match report_refusal with
   | Some cause -> print_diags [ cli_diagnostic ~code:"E1020" cause ]
@@ -4067,6 +4069,24 @@ let interface_t =
 
 (* --- review (RW.8): two checked versions over declared cases --- *)
 
+let review_read path =
+  match read_file path with
+  | exception Sys_error message ->
+      Error
+        [
+          Behavior_review.diagnostic ~code:"E1010"
+            (Printf.sprintf "cannot read %s: %s" path message);
+        ]
+  | text -> Ok text
+
+let review_sample sample seed =
+  match (sample, seed) with
+  | Some n, Some s -> Ok (Some (n, s))
+  | None, None -> Ok None
+  | _ ->
+      Error
+        [ Behavior_review.diagnostic ~code:"E1015" "--sample and --seed must be given together" ]
+
 (* the options of one review, read from its files and flags; [k] receives them *)
 let with_review_options old_file new_file cases_file entry domains fields adapter handles wrap
     policy_path fuel max_cases sample seed only_case prelude k =
@@ -4074,16 +4094,7 @@ let with_review_options old_file new_file cases_file entry domains fields adapte
     List.iter print_diagnostic ds;
     exit_unhandled
   in
-  let read path =
-    match read_file path with
-    | exception Sys_error message ->
-        Error
-          [
-            Behavior_review.diagnostic ~code:"E1010"
-              (Printf.sprintf "cannot read %s: %s" path message);
-          ]
-    | text -> Ok text
-  in
+  let read = review_read in
   let handles =
     List.map
       (fun spec ->
@@ -4101,17 +4112,7 @@ let with_review_options old_file new_file cases_file entry domains fields adapte
         ]
   | None -> (
       let handles = List.filter_map Result.to_option handles in
-      let sample =
-        match (sample, seed) with
-        | Some n, Some s -> Ok (Some (n, s))
-        | None, None -> Ok None
-        | _ ->
-            Error
-              [
-                Behavior_review.diagnostic ~code:"E1015"
-                  "--sample and --seed must be given together";
-              ]
-      in
+      let sample = review_sample sample seed in
       match
         let ( let* ) = Result.bind in
         let* sample = sample in
@@ -4167,6 +4168,157 @@ let review_run_cmd old_file new_file cases_file entry domains fields adapter han
                 write_output ~what:"review report" ~out (Behavior_review.serialize review)
               in
               if written = ok then status else written))
+
+(* REV.5: two versions under one model, condition by condition *)
+let review_branches_cmd old_file new_file cases_file entry adapter model domains skips correlates
+    inserts values policy_path fuel max_executions max_events max_pairs max_cases sample seed report
+    prelude =
+  (* the report path is checked, and a report an earlier run left there removed, before anything
+     else: the conventions of `test --report`. Every file named on the command line is an input. *)
+  match
+    Option.bind report
+      (report_path_refusal
+         ~inputs:([ old_file; new_file; cases_file ] @ Option.to_list policy_path)
+         ~input_kind:"one of the review's input files" ~cache:None)
+  with
+  | Some cause ->
+      ignore (print_diags [ cli_diagnostic ~code:"E1020" cause ]);
+      exit_unhandled
+  | None -> (
+      let invalid fmt =
+        Printf.ksprintf
+          (fun cause -> Error [ Branch_review_report.diagnostic ~code:"E1015" cause ])
+          fmt
+      in
+      let ( let* ) = Result.bind in
+      let all parse specs =
+        List.fold_right
+          (fun spec rest ->
+            let* rest = rest in
+            let* parsed = parse spec in
+            Ok (parsed :: rest))
+          specs (Ok [])
+      in
+      let split_last character spec =
+        match String.rindex_opt spec character with
+        | Some i -> Some (String.sub spec 0 i, String.sub spec (i + 1) (String.length spec - i - 1))
+        | None -> None
+      in
+      let position flag spec =
+        match split_last ':' spec with
+        | Some (name, text) when name <> "" -> (
+            match int_of_string_opt text with
+            | Some position -> Ok (name, position)
+            | None -> invalid "%s %S is not OPERATION:POSITION" flag spec)
+        | _ -> invalid "%s %S is not OPERATION:POSITION" flag spec
+      in
+      (* SPEC or SPEC@OUTCOME@OCCURRENCE@SITE; the site is last because it is free text *)
+      let conditioned flag spec =
+        match String.index_opt spec '@' with
+        | None -> Ok (spec, None)
+        | Some i -> (
+            let head = String.sub spec 0 i in
+            let rest = String.sub spec (i + 1) (String.length spec - i - 1) in
+            match String.split_on_char '@' rest with
+            | outcome :: occurrence :: site when outcome <> "" && site <> [] -> (
+                match int_of_string_opt occurrence with
+                | Some when_occurrence ->
+                    Ok
+                      ( head,
+                        Some
+                          {
+                            Branch_review_report.when_site = String.concat "@" site;
+                            when_occurrence;
+                            when_outcome = outcome;
+                          } )
+                | None ->
+                    invalid "%s %S: the occurrence after the second @ is not a number" flag spec)
+            | _ -> invalid "%s %S: a condition is @OUTCOME@OCCURRENCE@SITE" flag spec)
+      in
+      let pair flag what spec =
+        match String.index_opt spec ':' with
+        | Some i when i > 0 && i < String.length spec - 1 ->
+            Ok (String.sub spec 0 i, String.sub spec (i + 1) (String.length spec - i - 1))
+        | _ -> invalid "%s %S is not %s" flag spec what
+      in
+      let read = review_read in
+      match
+        let* sample =
+          match review_sample sample seed with
+          | Ok sample -> Ok sample
+          | Error _ -> invalid "--sample and --seed must be given together"
+        in
+        let* skip = all (position "--skip") skips in
+        let* correlate = all (position "--correlate") correlates in
+        let* allow_insert =
+          all
+            (fun spec ->
+              let* head, condition = conditioned "--allow-insert" spec in
+              let* side, operation = pair "--allow-insert" "old:OPERATION or new:OPERATION" head in
+              match side with
+              | "old" -> Ok (Branch_review.Old, operation, condition)
+              | "new" -> Ok (Branch_review.New, operation, condition)
+              | _ -> invalid "--allow-insert %S: the side is old or new" spec)
+            inserts
+        in
+        let* allow_value =
+          all
+            (fun spec ->
+              let* head, condition = conditioned "--allow-value" spec in
+              let* old_value, new_value =
+                pair "--allow-value" "OLD:NEW, two terms of the cases file" head
+              in
+              Ok (old_value, new_value, condition))
+            values
+        in
+        let* old_source = read old_file in
+        let* new_source = read new_file in
+        let* cases_source = read cases_file in
+        let* policy = read_relate_policy policy_path in
+        Ok
+          {
+            Branch_review_report.prelude_dir = prelude_dir_of prelude;
+            old_file;
+            old_source;
+            new_file;
+            new_source;
+            cases_file;
+            cases_source;
+            entry;
+            adapter;
+            model;
+            domains;
+            skip;
+            correlate;
+            allow_insert;
+            allow_value;
+            policy = Option.value policy ~default:Observation_policy.default;
+            fuel;
+            max_executions;
+            max_events;
+            max_pairs;
+            max_cases;
+            sample;
+          }
+      with
+      | Error ds -> review_refused ds
+      | Ok options -> (
+          match Branch_review_report.run options with
+          | Error ds -> review_refused ds
+          | Ok review -> (
+              print_string (Branch_review_report.render review);
+              let status = Branch_review_report.exit_status review in
+              match report with
+              | None -> status
+              | Some path -> (
+                  try
+                    let oc = open_out_bin path in
+                    output_string oc (Branch_review_report.serialize review);
+                    close_out oc;
+                    status
+                  with Sys_error message ->
+                    ignore (print_diags [ cli_diagnostic ~code:"E1020" message ]);
+                    if status = ok then exit_unhandled else status))))
 
 (* REV.2: rerun one case of a saved report; the budget and mode come from the report *)
 let with_review_replay report_path case old_file new_file cases_file entry domains fields adapter
@@ -4373,9 +4525,108 @@ let review_t =
             & info [ "o"; "output" ] ~docv:"REPORT" ~doc:"Also write the canonical report data.")
         $ prelude_arg)
   in
+  let branches =
+    Cmd.v
+      (Cmd.info "branches"
+         ~doc:
+           "Compare two checked versions of an entry under one model, condition by condition \
+            (REV.5). Each version is checked with the cases file, which declares the model, the \
+            input domains and any values the exceptions name. For every input case both versions \
+            are explored under the model, and executions are paired where every choice both made \
+            took the same outcome. Exits 0 when every case is complete and every pair agrees, is a \
+            declared exception or is excluded by the model; 1 when a pair differs; 2 when nothing \
+            differs but a pair failed, is unmatched or inconclusive, or a case is incomplete or \
+            was not run; 3 when the request is refused.")
+      Term.(
+        const (configure_diagnostics review_branches_cmd)
+        $ diagnostic_format_arg
+        $ Arg.(required & opt (some file) None & info [ "old" ] ~docv:"OLD" ~doc:"The old version.")
+        $ Arg.(required & opt (some file) None & info [ "new" ] ~docv:"NEW" ~doc:"The new version.")
+        $ Arg.(
+            required
+            & opt (some file) None
+            & info [ "cases" ] ~docv:"CASES"
+                ~doc:"The cases file: the model, the domains and the exceptions' values.")
+        $ Arg.(
+            required & opt (some string) None & info [ "entry" ] ~docv:"NAME" ~doc:"The entry term.")
+        $ Arg.(
+            value
+            & opt (some string) None
+            & info [ "adapter" ] ~docv:"NAME"
+                ~doc:
+                  "A new-version term with the old entry's contract, compared in place of the new \
+                   entry.")
+        $ Arg.(
+            required
+            & opt (some string) None
+            & info [ "model" ] ~docv:"NAME"
+                ~doc:
+                  "The model: a function of the entry thunk that handles every effect the entry \
+                   performs. It must be the same term in both versions.")
+        $ Arg.(
+            value & opt_all string []
+            & info [ "domain" ] ~docv:"NAME" ~doc:"A List term, once per entry parameter, in order.")
+        $ Arg.(
+            value & opt_all string []
+            & info [ "skip" ] ~docv:"OP:POSITION"
+                ~doc:
+                  "An argument the same-question rule does not read, such as a request id that \
+                   differs between the versions by design.")
+        $ Arg.(
+            value & opt_all string []
+            & info [ "correlate" ] ~docv:"OP:POSITION"
+                ~doc:
+                  "Group the calls of OP by that argument: order is compared inside a group and \
+                   ignored between groups.")
+        $ Arg.(
+            value & opt_all string []
+            & info [ "allow-insert" ] ~docv:"SIDE:OP"
+                ~doc:
+                  "A declared exception: that side (old or new) may make extra calls of OP. Append \
+                   @OUTCOME@OCCURRENCE@SITE to limit it to pairs that took the outcome named by \
+                   the term OUTCOME at that choice.")
+        $ Arg.(
+            value & opt_all string []
+            & info [ "allow-value" ] ~docv:"OLD:NEW"
+                ~doc:
+                  "A declared exception: the result may change from the value of the term OLD to \
+                   the value of the term NEW. Takes the same @ condition.")
+        $ relate_policy_arg
+        $ Arg.(
+            value & opt int 10_000_000
+            & info [ "fuel" ] ~docv:"UNITS"
+                ~doc:
+                  "Fuel of each version for all of its cases (fuel-v1); cases after it runs out \
+                   are not run.")
+        $ Arg.(
+            value & opt int 10_000
+            & info [ "max-executions" ] ~docv:"N" ~doc:"Executions explored per tree.")
+        $ Arg.(
+            value & opt int 1_000
+            & info [ "max-events" ] ~docv:"N" ~doc:"Calls to the model in one execution.")
+        $ Arg.(
+            value & opt int 100_000 & info [ "max-pairs" ] ~docv:"N" ~doc:"Pairs judged per case.")
+        $ Arg.(
+            value & opt int 10_000
+            & info [ "max-cases" ] ~docv:"N" ~doc:"Input cases the domains may declare.")
+        $ Arg.(
+            value
+            & opt (some int) None
+            & info [ "sample" ] ~docv:"N"
+                ~doc:"Sample N conditions per case instead of exploring every one.")
+        $ Arg.(value & opt (some int) None & info [ "seed" ] ~docv:"S" ~doc:"The sampling seed.")
+        $ Arg.(
+            value
+            & opt (some string) None
+            & info [ "report" ] ~docv:"FILE"
+                ~doc:
+                  "Also write the canonical report data to FILE, replacing a report an earlier run \
+                   left there. The path is checked before anything runs.")
+        $ prelude_arg)
+  in
   Cmd.group
     (Cmd.info "review" ~doc:"Compare two checked versions over declared cases (RW.8).")
-    [ run; replay; export ]
+    [ run; branches; replay; export ]
 
 (* --- project (PKG.1): local project manifests --- *)
 

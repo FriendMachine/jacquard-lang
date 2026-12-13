@@ -822,14 +822,24 @@ let request_identity request =
 
 type refusal = Model_differs | Not_explorable of side * Runtime_err.t
 
-let run request ~old_subject ~new_subject =
+let explore_metered ?limits ?chooser ~fuel subject =
+  Eval.with_invocation ~coverage:false ~fuel subject.ctx @@ fun invocation ->
+  let tree = T.explore ?limits ?chooser subject.ctx ~world:subject.world ~body:subject.body in
+  (tree, Eval.fuel_used invocation)
+
+let run_metered request ~old_fuel ~new_fuel ~old_subject ~new_subject =
   if not (Hash.equal request.old_model request.new_model) then Error Model_differs
   else
+    let old_left = ref old_fuel and new_left = ref new_fuel in
     let side_tree side ?chooser subject =
-      match explore ~limits:request.limits ?chooser ~fuel:request.fuel subject with
-      | Ok tree -> Ok tree
-      | Error error -> Error (Not_explorable (side, error))
+      let left = match side with Old -> old_left | New -> new_left in
+      let tree, used =
+        explore_metered ~limits:request.limits ?chooser ~fuel:(max 0 !left) subject
+      in
+      left := !left - used;
+      match tree with Ok tree -> Ok tree | Error error -> Error (Not_explorable (side, error))
     in
+    let used case = (case, old_fuel - !old_left, new_fuel - !new_left) in
     match request.sampling with
     | None -> (
         match side_tree Old old_subject with
@@ -839,8 +849,9 @@ let run request ~old_subject ~new_subject =
             | Error refusal -> Error refusal
             | Ok new_tree ->
                 Ok
-                  (compare ~max_pairs:request.max_pairs ~policy:request.policy request.scope
-                     ~old_tree ~new_tree)))
+                  (used
+                     (compare ~max_pairs:request.max_pairs ~policy:request.policy request.scope
+                        ~old_tree ~new_tree))))
     | Some { seed; worlds } ->
         let rec sample world found =
           if world >= worlds then Ok (List.rev found)
@@ -853,4 +864,11 @@ let run request ~old_subject ~new_subject =
                 | Error refusal -> Error refusal
                 | Ok new_tree -> sample (world + 1) ((old_tree, new_tree) :: found))
         in
-        Result.map (compare_sampled ~policy:request.policy request.scope) (sample 0 [])
+        Result.map
+          (fun worlds -> used (compare_sampled ~policy:request.policy request.scope worlds))
+          (sample 0 [])
+
+let run request ~old_subject ~new_subject =
+  Result.map
+    (fun (case, _, _) -> case)
+    (run_metered request ~old_fuel:request.fuel ~new_fuel:request.fuel ~old_subject ~new_subject)

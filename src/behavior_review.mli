@@ -1,7 +1,7 @@
 (** RW.8 behavior review: two checked versions of an entry compared over declared finite or sampled
     cases under an observation policy (docs/behavior-review.md). *)
 
-val diagnostic : code:string -> string -> Diag.t
+val diagnostic : ?next_step:string -> code:string -> string -> Diag.t
 (** [diagnostic ~code cause] is a review refusal: [code] is one of E1010–E1015
     ([Bug_invalid_diagnostic] otherwise). *)
 
@@ -88,6 +88,39 @@ val display : string -> string
     literals and quoted code keep every byte. *)
 
 (** {1 Reviews} *)
+
+(** {2 Shared with [review branches]} *)
+
+type side = Old | New
+
+val side_name : side -> string
+
+type checked_version = {
+  root : string;  (** the private store the version was checked into *)
+  artifact : Frontend.Checked.t;
+  store : Store.t;
+  checker : Check.ctx;
+}
+
+val check_source :
+  prelude_dir:string -> file:string -> string -> (checked_version, Diag.t list) result
+(** Checks one assembled source into a private store that is removed at exit. *)
+
+val store_failure : exn -> ('a, Diag.t list) result
+(** E1010 for a private store that could not be prepared. *)
+
+val entry_contract :
+  side -> checked_version -> string -> (string * string * Hash.t, Diag.t list) result
+(** The signature, the call labels and their identity; E1010 when the term is missing. *)
+
+val lookup_operation : checked_version -> string -> Hash.t option
+(** An operation by name as the version's source resolves it: its own declaration, then the prelude.
+*)
+
+val run_term : Eval.ctx -> Hash.t -> (Value.t, Runtime_err.t) result
+(** Evaluates one checked term by identity: the review's one term executor. *)
+
+val list_values : Value.t -> (Value.t list, string) result
 
 type review
 

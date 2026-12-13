@@ -232,6 +232,17 @@ type refusal =
   | Not_explorable of side * Runtime_err.t
       (** that side's exploration could not start, or its chooser refused *)
 
+val run_metered :
+  request ->
+  old_fuel:int ->
+  new_fuel:int ->
+  old_subject:subject ->
+  new_subject:subject ->
+  (case * int * int, refusal) result
+(** {!run} for one case of several that share each version's fuel: [old_fuel] and [new_fuel] are
+    what is left of [request.fuel], and the result carries what each side used. With [sampling] the
+    worlds of one side share that side's fuel. *)
+
 val run : request -> old_subject:subject -> new_subject:subject -> (case, refusal) result
 (** [run request ~old_subject ~new_subject] explores each side under the request's limits and fuel
     and compares the trees; with [sampling], it explores each sampled world on both sides and judges

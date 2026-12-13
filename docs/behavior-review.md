@@ -419,3 +419,107 @@ command group, `behavior-review-request`/`-report` format 1, and E1010–E1015
 (rows in `docs/errors.md`; E1008–E1009 stay unassigned in the relational range).
 `review replay` and `review export` read report format 1 unchanged and add
 E1018 and E1019.
+
+## 10. Comparing under a model: `review branches`
+
+`review run` compares what two versions return over declared inputs, with each modeled
+operation answered one way. `review branches` compares them under a model that can answer in
+more than one way: for every input case it explores both versions under the model
+(`explore.traced`, `docs/warp-testing.md`) and compares them condition by condition, as
+`docs/designs/observable-branches.md` specifies. `review run`, `review replay` and
+`review export` are unchanged.
+
+```sh
+jacquard review branches --old OLD --new NEW --cases CASES --entry NAME --model NAME \
+  [--domain NAME]... [--adapter NAME] \
+  [--skip OP:POSITION]... [--correlate OP:POSITION]... \
+  [--allow-insert SIDE:OP[@OUTCOME@OCCURRENCE@SITE]]... \
+  [--allow-value OLD:NEW[@OUTCOME@OCCURRENCE@SITE]]... \
+  [--policy POLICY] [--fuel UNITS] [--max-executions N] [--max-events N] \
+  [--max-pairs N] [--max-cases N] [--sample N --seed S] [--report FILE]
+```
+
+**What the files hold.** Each version is checked together with the cases file, as in §2. The
+model is a function of the entry call, `model(body)`, that handles every effect the entry
+performs and chooses among outcomes with `explore.branch`; it may be declared in the versions
+or in the cases file, and it must be the same term in both versions, since that is what makes
+the two sides meet the same conditions. Each `--domain` names a non-empty `List` of data, one
+per entry parameter in order; the input cases are their product, in the order of §4. An entry
+with no parameters takes no domain and is one case. Each domain's elements must have the type
+of its parameter. The cases file also declares any value an exception names. The review adds
+generated terms whose names start with `branch-review-driver-`; neither a version nor the
+cases file may declare a name with that prefix.
+
+**Conditions and verdicts.** A condition is a pair of executions, one per version, in which
+every choice both made (named by site and occurrence) took the same outcome. Each pair is
+`agree`, `allowed`, `differ kind=decision|effect|failure`, `failed`, `excluded`,
+`unmatched reason=ambiguous|excluded-one-side` or `inconclusive reason=conflict|unsupported`,
+and carries its share of the case; the counts of a case always sum to its pairs. The two trees
+need not have the same size.
+
+**Scope.** These are part of the request and are printed first in the summary:
+
+- `--skip OP:POSITION`: an argument that the same-question rule does not read.
+- `--correlate OP:POSITION`: group the calls of `OP` by that argument; order is compared inside
+  a group and ignored between groups.
+- `--allow-insert SIDE:OP`: a declared exception. That side (`old` or `new`) may make extra
+  calls of `OP`.
+- `--allow-value OLD:NEW`: a declared exception. The result may change from the value of the
+  term `OLD` to the value of the term `NEW`.
+- An exception followed by `@OUTCOME@OCCURRENCE@SITE` applies only to pairs that took the
+  outcome named by the term `OUTCOME` at that occurrence (counted from 1) of the choice site
+  `SITE`. The site comes last and may itself contain `@`.
+
+Exceptions are numbered from 0, every `--allow-insert` in order and then every
+`--allow-value`, and each case reports how many pairs used each one. A pair that an exception
+does not fully explain still differs.
+
+**Budgets.** `--max-executions` (10,000) and `--max-events` (1,000) bound each tree,
+`--max-pairs` (100,000) each case, and `--max-cases` (10,000) the product of the domains, which
+is refused when larger. `--fuel` (10,000,000) is each version's budget for all of its cases
+together: when it runs out, the tree being explored is capped, that case is `incomplete`, and
+the cases after it are reported as not run. A capped tree keeps the executions it finished, so
+a difference found among them stands; the case reports the share that was `covered` and what
+is `unexplored` on each side. `--sample N --seed S` explores `N` sampled conditions per case in
+place of all of them; the same seed gives the same sample.
+
+**Summary and exit.** The summary names the scope, then for each case the two trees, the
+conditions compared, the counts, the exceptions used and one witness per kind of finding (the
+choices taken, how the execution ended, and the recorded calls of each side), then the status
+(`failed` when an execution failed, otherwise `sampled`, `exhaustive-complete` or
+`exhaustive-incomplete`) and a closing line with the counts. The exit is:
+
+| exit | meaning |
+|---|---|
+| 0 | every case is complete (or sampled) and every pair is `agree`, `allowed` or `excluded` |
+| 1 | a pair is `differ` |
+| 2 | nothing differs, but a pair is `failed`, `unmatched` or `inconclusive`, or a case is incomplete or was not run |
+| 3 | the request is refused; nothing is reported |
+
+A refusal uses the codes of §3: a version that does not check with the cases file or declares
+a reserved name (E1010),
+entries whose contracts differ (E1011; `--adapter` names a term of the new version with the
+old contract), an entry that does not check under the model with one argument per domain, a
+model that differs between the versions or leaves an effect other than `explore` unhandled, a
+domain that is empty or not a list of data (E1012), domains that differ between the versions
+(E1013), and budgets or scope entries that are not valid (E1015).
+
+**Report.** `--report FILE` also writes the canonical data, format `branch-review-v1`, and
+follows `jacquard test --report`: the path is checked before anything runs (E1020 when it is a
+source file of the review, a directory, in a directory that does not exist, or not a regular
+file), a report an earlier run left there is removed first, and the file is written for exits
+0, 1 and 2 and not for 3. The same request over the same sources gives the same bytes. The
+report holds the identities of the sources, the entries and the model, the scope, and for each
+case its request and request identity, status, covered share, both trees
+(`exploration-trace-v1`), every pair with its share and verdict, the counts, the exception
+uses and the witnesses by execution number; it ends with the fuel used, the status and the
+exit. Each witness is followed, for the old and then the new execution, by the choices that
+execution made in order (site, occurrence, outcome index) and by that one execution as a
+trace of its own, under the same policy as the trees.
+
+**What is written.** An argument, response or result that the observation policy excludes is
+not written to the summary or the report. The comparison still reads arguments in full when it
+decides whether two calls ask the model the same question, so a difference in a hidden argument
+shows as `unmatched reason=ambiguous` without the argument. The input values, the choice sites
+and outcomes, and the values an exception names are the reviewer's own and are written in
+full, so keep protected data out of them.

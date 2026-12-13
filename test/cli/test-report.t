@@ -497,7 +497,7 @@ first: a test file, a directory or a path in a missing directory is refused (E10
   $ jacquard test --report keep.jac keep.jac > refuse.out 2>&1; echo "exit:$?"
   exit:1
   $ sed -n 1,2p refuse.out
-  error[E1020]: The test report cannot be written
+  error[E1020]: The report cannot be written
     Cause: keep.jac is one of the test files; the report would replace it
   $ cmp keep.jac budget.jac && echo "source kept"
   source kept

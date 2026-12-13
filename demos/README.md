@@ -109,6 +109,9 @@ Directory: `worlds/`
 - `escrow/`: manifest, dry-run, Warp, faults, replay, canonical diff, provenance,
   and approval by exact content hash in one executable workflow; run it with
   `sh worlds/escrow/run.sh` from this directory.
+- `commit/`: a reusable stateful model of a remote commit whose reply can be
+  lost (accepted, rejected, timed out before or after it applied), shared by two
+  unrelated callers; run its tests with `sh worlds/commit/run.sh`.
 
 ## Tooling
 

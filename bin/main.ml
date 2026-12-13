@@ -3879,8 +3879,9 @@ let interface_t =
 
 (* --- review (RW.8): two checked versions over declared cases --- *)
 
-let review_run_cmd old_file new_file cases_file entry domains fields adapter handles wrap
-    policy_path fuel max_cases sample seed only_case out prelude =
+(* the options of one review, read from its files and flags; [k] receives them *)
+let with_review_options old_file new_file cases_file entry domains fields adapter handles wrap
+    policy_path fuel max_cases sample seed only_case prelude k =
   let refused ds =
     List.iter print_diagnostic ds;
     exit_unhandled
@@ -3956,20 +3957,163 @@ let review_run_cmd old_file new_file cases_file entry domains fields adapter han
               only_case;
             }
           in
-          match Behavior_review.run options with
-          | Error ds -> refused ds
-          | Ok review -> (
-              print_string (Behavior_review.render review);
-              let status = Behavior_review.exit_status review in
-              match out with
-              | None -> status
-              | Some out ->
-                  let written =
-                    write_output ~what:"review report" ~out (Behavior_review.serialize review)
-                  in
-                  if written = ok then status else written)))
+          k options))
+
+let review_refused ds =
+  List.iter print_diagnostic ds;
+  exit_unhandled
+
+let review_run_cmd old_file new_file cases_file entry domains fields adapter handles wrap
+    policy_path fuel max_cases sample seed only_case out prelude =
+  with_review_options old_file new_file cases_file entry domains fields adapter handles wrap
+    policy_path fuel max_cases sample seed only_case prelude (fun options ->
+      match Behavior_review.run options with
+      | Error ds -> review_refused ds
+      | Ok review -> (
+          print_string (Behavior_review.render review);
+          let status = Behavior_review.exit_status review in
+          match out with
+          | None -> status
+          | Some out ->
+              let written =
+                write_output ~what:"review report" ~out (Behavior_review.serialize review)
+              in
+              if written = ok then status else written))
+
+(* REV.2: rerun one case of a saved report; the budget and mode come from the report *)
+let with_review_replay report_path case old_file new_file cases_file entry domains fields adapter
+    handles wrap policy_path prelude k =
+  with_review_options old_file new_file cases_file entry domains fields adapter handles wrap
+    policy_path 1 1 None None None prelude (fun options ->
+      match read_file report_path with
+      | exception Sys_error message ->
+          review_refused
+            [
+              Behavior_review.diagnostic ~code:"E1018"
+                (Printf.sprintf "cannot read %s: %s" report_path message);
+            ]
+      | report -> (
+          match Behavior_review.replay options ~report ~case with
+          | Error ds -> review_refused ds
+          | Ok replay -> k replay))
+
+let review_replay_cmd report_path case old_file new_file cases_file entry domains fields adapter
+    handles wrap policy_path prelude =
+  with_review_replay report_path case old_file new_file cases_file entry domains fields adapter
+    handles wrap policy_path prelude (fun replay ->
+      print_string (Behavior_review.render_replay replay);
+      Behavior_review.replay_exit replay)
+
+let review_export_cmd report_path case out old_file new_file cases_file entry domains fields
+    adapter handles wrap policy_path prelude =
+  with_review_replay report_path case old_file new_file cases_file entry domains fields adapter
+    handles wrap policy_path prelude (fun replay ->
+      match Behavior_review.export replay with
+      | Error ds -> review_refused ds
+      | Ok text -> write_output ~what:"exported case" ~out text)
 
 let review_t =
+  let saved_report =
+    Arg.(required & pos 0 (some file) None & info [] ~docv:"REPORT" ~doc:"A saved report (-o of review run).")
+  and saved_case =
+    Arg.(required & opt (some int) None & info [ "case" ] ~docv:"N" ~doc:"The case to rerun.")
+  in
+  let replay =
+    Cmd.v
+      (Cmd.info "replay"
+         ~doc:
+           "Rerun one case of a saved review report under both versions (REV.2). Pass the files \
+            and names the report was made from: the request they make must equal the report's, \
+            line for line, or the replay is refused (exit 3). The budget and sampling mode are \
+            read from the report. Exits 0 when both versions ran as the report records and 1 \
+            when they did not.")
+      Term.(
+        const (configure_diagnostics review_replay_cmd)
+        $ diagnostic_format_arg $ saved_report $ saved_case
+        $ Arg.(required & opt (some file) None & info [ "old" ] ~docv:"OLD" ~doc:"The old version.")
+        $ Arg.(required & opt (some file) None & info [ "new" ] ~docv:"NEW" ~doc:"The new version.")
+        $ Arg.(
+            required
+            & opt (some file) None
+            & info [ "cases" ] ~docv:"CASES"
+                ~doc:
+                  "The cases file: domains, fields, handlers and wraps, checked with each version.")
+        $ Arg.(
+            required & opt (some string) None & info [ "entry" ] ~docv:"NAME" ~doc:"The entry term.")
+        $ Arg.(
+            value & opt_all string []
+            & info [ "domain" ] ~docv:"NAME"
+                ~doc:"A List or Distribution term, once per entry parameter, in order.")
+        $ Arg.(
+            value & opt_all string []
+            & info [ "field" ] ~docv:"NAME"
+                ~doc:"A pure derived field over the entry's arguments, used in conditions.")
+        $ Arg.(
+            value
+            & opt (some string) None
+            & info [ "adapter" ] ~docv:"NAME"
+                ~doc:
+                  "A new-version term with the old entry's contract, compared in place of the new \
+                   entry.")
+        $ Arg.(
+            value & opt_all string []
+            & info [ "handle" ] ~docv:"OP=NAME"
+                ~doc:"Model operation OP at the root with the pure term NAME.")
+        $ Arg.(
+            value
+            & opt (some string) None
+            & info [ "wrap" ] ~docv:"NAME" ~doc:"A handler term wrapped around each case.")
+        $ relate_policy_arg $ prelude_arg)
+  and export =
+    Cmd.v
+      (Cmd.info "export"
+         ~doc:
+           "Write a hermetic Warp Case that pins one replayed case of a saved review report to \
+            the new version's result (REV.2), with the old result in a comment. Run it with \
+            `jacquard test NEW CASES FILE`. Unrun, failed and inconclusive cases, cases that \
+            differ only in observed operations, and reviews that use --handle are refused.")
+      Term.(
+        const (configure_diagnostics review_export_cmd)
+        $ diagnostic_format_arg $ saved_report $ saved_case
+        $ Arg.(
+            required
+            & opt (some string) None
+            & info [ "o"; "output" ] ~docv:"FILE" ~doc:"Where to write the exported case.")
+        $ Arg.(required & opt (some file) None & info [ "old" ] ~docv:"OLD" ~doc:"The old version.")
+        $ Arg.(required & opt (some file) None & info [ "new" ] ~docv:"NEW" ~doc:"The new version.")
+        $ Arg.(
+            required
+            & opt (some file) None
+            & info [ "cases" ] ~docv:"CASES"
+                ~doc:
+                  "The cases file: domains, fields, handlers and wraps, checked with each version.")
+        $ Arg.(
+            required & opt (some string) None & info [ "entry" ] ~docv:"NAME" ~doc:"The entry term.")
+        $ Arg.(
+            value & opt_all string []
+            & info [ "domain" ] ~docv:"NAME"
+                ~doc:"A List or Distribution term, once per entry parameter, in order.")
+        $ Arg.(
+            value & opt_all string []
+            & info [ "field" ] ~docv:"NAME"
+                ~doc:"A pure derived field over the entry's arguments, used in conditions.")
+        $ Arg.(
+            value
+            & opt (some string) None
+            & info [ "adapter" ] ~docv:"NAME"
+                ~doc:
+                  "A new-version term with the old entry's contract, compared in place of the new \
+                   entry.")
+        $ Arg.(
+            value & opt_all string []
+            & info [ "handle" ] ~docv:"OP=NAME"
+                ~doc:"Model operation OP at the root with the pure term NAME.")
+        $ Arg.(
+            value
+            & opt (some string) None
+            & info [ "wrap" ] ~docv:"NAME" ~doc:"A handler term wrapped around each case.")
+        $ relate_policy_arg $ prelude_arg)
+  in
   let run =
     Cmd.v
       (Cmd.info "run"
@@ -4040,7 +4184,7 @@ let review_t =
   in
   Cmd.group
     (Cmd.info "review" ~doc:"Compare two checked versions over declared cases (RW.8).")
-    [ run ]
+    [ run; replay; export ]
 
 (* --- project (PKG.1): local project manifests --- *)
 

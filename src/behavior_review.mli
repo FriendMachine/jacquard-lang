@@ -105,3 +105,57 @@ val render : review -> string
 
 val exit_status : review -> int
 (** 0 when every declared case ran and agreed, 1 when a case differs, 2 otherwise. *)
+
+(** {1 Saved reports: replay and export (REV.2)} *)
+
+type report
+(** A parsed [behavior-review-report] format 1. *)
+
+val read_report : string -> (report, Diag.t list) result
+(** [read_report bytes] accepts exactly the bytes {!serialize} writes: every line in order, canonical
+    numbers, case lines that add up to the counts, and nothing after the claims line. Anything else
+    is refused with E1018; no report bytes are copied into the diagnostic. *)
+
+val report_request_identity : report -> Hash.t
+(** The identity of the request the report embeds. *)
+
+type recorded = {
+  recorded_verdict : string;
+  recorded_old : string;
+  recorded_new : string;
+  recorded_witness : (string list * string * string) option;
+}
+(** What a report records of one case: its verdict as a [case] line spells it (or ["agree"]), each
+    version's run state, and, for a group's witness, its argument data and the two one-run
+    transcript bytes. *)
+
+val recorded_case : report -> int -> recorded option
+(** [recorded_case report n] is [None] when the report declares no case [n]. *)
+
+val request_for_case : string -> int -> string
+(** [request_for_case request k] is [request] with its [select] line naming case [k]: the request a
+    replay of that case must reproduce byte for byte. *)
+
+type replay
+
+val replay : options -> report:string -> case:int -> (replay, Diag.t list) result
+(** [replay options ~report ~case] reruns one case of a saved report under both versions. The
+    budget, sampling mode and case selection are taken from the report, not from [options]. It
+    refuses (E1018) a malformed report, a case the report does not declare or did not run, and
+    files or names whose request differs from the report's in any line, naming that line; nothing
+    runs before the request matches. *)
+
+val render_replay : replay -> string
+(** The two executions, the verdict beside the recorded one, and whether the case was reproduced. *)
+
+val replay_exit : replay -> int
+(** 0 when both versions ran as the report records (verdict, run states and, for a witness, both
+    observed runs byte for byte); 1 otherwise. *)
+
+val export : replay -> (string, Diag.t list) result
+(** [export replay] is the source of a hermetic Warp [Case] pinning the replayed case to the new
+    version's result, with the old result in a comment as the policy recorded it. It refuses
+    (E1019) a case that was not reproduced, is unrun, failed or inconclusive, differs only in
+    observed operations, comes from a review with [--handle] models, or whose arguments or result
+    cannot be written as source. The text is checked with the new version and the cases file, and
+    each constructor in it must resolve to the identity the report recorded. *)

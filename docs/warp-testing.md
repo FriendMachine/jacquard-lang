@@ -395,14 +395,21 @@ a test source to save next to it, then run with `jacquard test FILE.jac FILE-exp
   non-opaque type FILE declares whose constructors take no fields answers with all its outcomes; any
   other operation answers from a generated `<op>-outcomes() = []` marked TODO (an empty list
   prunes, so the scaffold runs before you fill it in). Types and effects are read from what
-  FILE installs: a later declaration of a type replaces an earlier one, and declarations in
-  raw `jqd { }` blocks count;
-- for each top-level function whose effects are exactly one of those effects, a `Case` that
+  FILE installs, by identity, and declarations in raw `jqd { }` blocks count. A name means its
+  last declaration, but an operation keeps the type it was declared against: when a later type
+  takes that type's constructor names, the operation's outcomes become a TODO list. An effect
+  FILE declares again later, one with type parameters and one that is not `multi` are not
+  explored, and a comment says which and why;
+- for each top-level function whose checked effects are exactly one of those effects, a `Case` that
   explores it with placeholder arguments (`0`, `""`, `False`, `0.0`, `[]`, `()`, and `0` for a
   type variable) and checks a property left as `True`, with TODO in its label. Replace the
   placeholders too: an argument such as `0` may divide by zero, or make the function return
   before it performs any operation (one execution explored). A function with
-  other parameter types or several effects gets a TODO comment instead. A generated name
+  other parameter types or several effects gets a TODO comment instead, as does one that
+  performs an effect that is not explored. A name defined more than once gets one decision, for
+  the definition it is bound to, since that is the one a Case calls; generated field accessors
+  are not entry points. A scaffold in which no function got a Case ends with a comment saying
+  so. A generated name
   drops a trailing `?` or `!` from the name it is built from (`valid?` gets `valid-explored`).
 
 A function whose recursion depends on an outcome, such as `walk(n) = if flip() then

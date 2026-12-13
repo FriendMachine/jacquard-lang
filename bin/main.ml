@@ -3019,7 +3019,8 @@ let replay_t =
       $ prelude_arg)
 
 (* load SOURCES as `jacquard test` loads its files (declarations only, each file its own source)
-   into a fresh store, and check every declaration; nothing runs *)
+   into a fresh store, and check every declaration; nothing runs. The result is the store, its
+   checker and each declaration in order with its identities and checked signatures. *)
 let load_as_test_files ~prelude sources =
   match open_ctx ~prelude ~store_dir:None with
   | Error ds -> Error ds
@@ -3036,8 +3037,8 @@ let load_as_test_files ~prelude sources =
                          "%s: test files hold declarations only; found a top-level expression" file);
                   ]
             | Kernel.Decl _ -> Ok ())
-          ~on_installed:(fun d _hashes ->
-            loaded := d :: !loaded;
+          ~on_installed:(fun d hashes ->
+            loaded := (d, hashes) :: !loaded;
             Ok ())
       in
       let rec load_all = function
@@ -3046,17 +3047,23 @@ let load_as_test_files ~prelude sources =
       in
       Result.bind (load_all sources) (fun () ->
           Result.bind (Frontend.make_checker store) (fun cctx ->
-              List.fold_left
-                (fun result d ->
-                  Result.bind result (fun () ->
-                      Result.map ignore (Check.check_top cctx (Kernel.Decl d))))
-                (Ok ()) (List.rev !loaded)))
+              Result.map
+                (fun checked -> (store, cctx, List.rev checked))
+                (List.fold_left
+                   (fun result (d, hashes) ->
+                     Result.bind result (fun checked ->
+                         Result.map
+                           (fun (signature : Check.top_sig) -> (d, hashes, signature) :: checked)
+                           (Check.check_top cctx (Kernel.Decl d))))
+                   (Ok []) (List.rev !loaded))))
 
 (* TEST.5: print an exploration-test skeleton for FILE's multi effects; it is formatted and
    checked together with FILE before anything is printed *)
 let scaffold_cmd files prelude =
   let refuse cause = print_diags [ cli_diagnostic ~code:"E1017" cause ] in
   match files with
+  | [ file ] when Sys.file_exists file && Sys.is_directory file ->
+      refuse (file ^ " is a directory, not a .jac source file")
   | [ file ] when Filename.check_suffix file ".jac" -> (
       let source = read_file file in
       let check ~file source =
@@ -3067,23 +3074,53 @@ let scaffold_cmd files prelude =
       | Error ds -> print_diags ds
       | Ok (Frontend.Recovered { diagnostics; _ }) -> print_diags diagnostics
       | Ok (Frontend.Checked artifact) -> (
-          let signatures =
-            List.concat_map
-              (fun (top : Frontend.Checked.top) -> top.signatures)
-              (Frontend.Checked.tops artifact)
-          in
-          match Surface_parse.strict_file (Surface_parse.recover_string ~file source) with
-          | Error ds -> print_diags ds
-          | Ok parsed -> (
+          match
+            ( Surface_parse.strict_file (Surface_parse.recover_string ~file source),
+              load_as_test_files ~prelude [ (file, source) ] )
+          with
+          | Error ds, _ -> print_diags ds
+          | _, Error ds ->
+              print_diags
+                (cli_diagnostic ~code:"E1017"
+                   (file ^ " does not load as `jacquard test` would load it; diagnostics follow")
+                :: ds)
+          | Ok parsed, Ok (store, cctx, checked) -> (
+              (* what each name is bound to once FILE is loaded: a Case calls by name, so only
+                 the bound definition, effect and type are the ones it would exercise *)
+              let bound name kind =
+                Option.map
+                  (fun (e : Resolve.entry) -> e.hash)
+                  (Store.lookup_kind store name kind)
+              in
+              let entries =
+                List.concat_map
+                  (fun ((d : Kernel.decl), (ids : Canon.decl_hashes), (checked : Check.top_sig)) ->
+                    match d.Kernel.it with
+                    | Kernel.DefTerm _ ->
+                        List.map
+                          (fun (name, scheme) ->
+                            {
+                              Test_scaffold.name;
+                              scheme;
+                              signature = Check.show_scheme cctx scheme;
+                              current =
+                                (match (bound name Resolve.KTerm, List.assoc_opt name ids.named) with
+                                | Some b, Some h -> Hash.equal b h
+                                | _ -> false);
+                            })
+                          checked.names
+                    | Kernel.DefType _ | Kernel.DefEffect _ -> [])
+                  checked
+              in
               match
-                Test_scaffold.generate ~file:(Filename.basename file) ~tops:parsed.tops ~signatures
+                Test_scaffold.generate ~file:(Filename.basename file) ~tops:parsed.tops ~entries
                   ~installed:
                     (Test_scaffold.installed_names
                        (List.map
                           (fun (top : Frontend.Checked.top) -> (top.resolved, top.signatures))
                           (Frontend.Checked.tops artifact)))
                   ~model:
-                    (Test_scaffold.model_of
+                    (Test_scaffold.model_of ~bound
                        (List.map
                           (fun (top : Frontend.Checked.top) -> (top.resolved, top.identity))
                           (Frontend.Checked.tops artifact)))
@@ -3108,7 +3145,7 @@ let scaffold_cmd files prelude =
                       match
                         load_as_test_files ~prelude [ (file, source); (scaffold_file, formatted) ]
                       with
-                      | Ok () ->
+                      | Ok _ ->
                           print_string formatted;
                           ok
                       | Error diagnostics -> refuse_with diagnostics)))))

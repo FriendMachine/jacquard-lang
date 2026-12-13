@@ -39,7 +39,7 @@ with three outcomes each give nine executions, each with its path.
   >   check.eq(list.length(explore.up-to(9, fn () -> pay-world(both))), 9, int.eq, int.show, "all"))
   > EOF
   $ jacquard test --cache-dir cache pay.jac; echo "exit:$?"
-  FAIL capped/a capped exploration fails (5 executions explored, incomplete)
+  FAIL capped/a capped exploration fails (5 executions explored, capped)
     ! runtime error: E0905: An exploration stopped at its execution limit. (explore stopped after 5 executions, before every outcome was explored)
   PASS checkout-test/checkout can get stuck (1 check, 7 executions explored, complete)
   PASS exact/a tree of exactly the limit is complete (1 check, 9 executions explored, complete)
@@ -52,7 +52,7 @@ with three outcomes each give nine executions, each with its path.
 A cached result repeats the count; a test that hit its limit is never cached.
 
   $ jacquard test --cache-dir cache pay.jac; echo "exit:$?"
-  FAIL capped/a capped exploration fails (5 executions explored, incomplete)
+  FAIL capped/a capped exploration fails (5 executions explored, capped)
     ! runtime error: E0905: An exploration stopped at its execution limit. (explore stopped after 5 executions, before every outcome was explored)
   PASS checkout-test/checkout can get stuck (1 check, 7 executions explored, complete) [cached]
   PASS exact/a tree of exactly the limit is complete (1 check, 9 executions explored, complete) [cached]
@@ -149,7 +149,7 @@ and is not cached, and so does the run.
   > })
   > EOF
   $ jacquard test --cache-dir cache2 caught.jac; echo "exit:$?"
-  FAIL caught/a task swallows the cap (1 execution explored, incomplete)
+  FAIL caught/a task swallows the cap (1 execution explored, capped)
     ! an exploration stopped at its execution limit while this test ran (E0905); a caught failure still fails the test
   0 passed, 1 failed, 0 skipped, 0 refused
   cache: 0 hit, 1 ran
@@ -192,3 +192,168 @@ it stays failed when a later sibling runs out of fuel.
   $ grep -c "PASS suite/g/a caught cap" fuel.out
   0
   [1]
+
+What the counts say (TEST.7). A case that explores but makes no checks still reports what it
+explored, cold and from the cache; a case that runs several explorations reports their sum; and
+the two sides of a limit read differently: a tree of exactly the limit is `complete`, one
+execution more is `capped`.
+
+  $ cat > counts.jac <<'EOF'
+  > multi effect Flip where {
+  >   flip : () -> Bool
+  > }
+  > world(body) = handle body() {
+  >   | return v -> v
+  >   | flip() resume k -> k(explore.branch("flip", [False, True]))
+  > }
+  > two() = (flip(), flip())
+  > at-limit : Test
+  > at-limit = Case("four of four", fn () ->
+  >   check.eq(list.length(explore.up-to(4, fn () -> world(two))), 4, int.eq, int.show, "all"))
+  > no-checks : Test
+  > no-checks = Case("explores, checks nothing", fn () -> {
+  >   let runs = explore.all(fn () -> world(two))
+  >   ()
+  > })
+  > over-limit : Test
+  > over-limit = Case("three of four", fn () ->
+  >   check.eq(list.length(explore.up-to(3, fn () -> world(two))), 3, int.eq, int.show, "kept"))
+  > summed : Test
+  > summed = Case("two explorations", fn () -> {
+  >   let single = explore.all(fn () -> world(flip))
+  >   let pair = explore.all(fn () -> world(two))
+  >   check.eq(int.add(list.length(single), list.length(pair)), 6, int.eq, int.show, "sum")
+  > })
+  > EOF
+  $ jacquard test --cache-dir counts-cache counts.jac; echo "exit:$?"
+  PASS at-limit/four of four (1 check, 4 executions explored, complete)
+  WARN no-checks/explores, checks nothing: made no checks (4 executions explored, complete)
+  FAIL over-limit/three of four (3 executions explored, capped)
+    ! runtime error: E0905: An exploration stopped at its execution limit. (explore stopped after 3 executions, before every outcome was explored)
+  PASS summed/two explorations (1 check, 6 executions explored, complete)
+  3 passed, 1 failed, 0 skipped, 0 refused
+  cache: 0 hit, 4 ran
+  FAIL 1 exploration stopped at the execution limit during this run (E0905)
+  exit:1
+  $ jacquard test --cache-dir counts-cache counts.jac; echo "exit:$?"
+  PASS at-limit/four of four (1 check, 4 executions explored, complete) [cached]
+  WARN no-checks/explores, checks nothing: made no checks (4 executions explored, complete) [cached]
+  FAIL over-limit/three of four (3 executions explored, capped)
+    ! runtime error: E0905: An exploration stopped at its execution limit. (explore stopped after 3 executions, before every outcome was explored)
+  PASS summed/two explorations (1 check, 6 executions explored, complete) [cached]
+  3 passed, 1 failed, 0 skipped, 0 refused
+  cache: 3 hit, 1 ran
+  FAIL 1 exploration stopped at the execution limit during this run (E0905)
+  exit:1
+
+An exploration inside an explored thunk runs once per outer execution, and every one of them is
+counted: two outer executions and four inner ones under each make ten. The count is a number of
+executions run, not of distinct paths. Seeded schedules run the case once each, so three schedules
+report three times as many. An exploration that an outer handler abandons never ends, so it
+reports nothing.
+
+  $ cat > more.jac <<'EOF'
+  > multi effect Flip where {
+  >   flip : () -> Bool
+  > }
+  > multi effect Stop where {
+  >   stop : () -> Int
+  > }
+  > world(body) = handle body() {
+  >   | return v -> v
+  >   | flip() resume k -> k(explore.branch("flip", [False, True]))
+  > }
+  > two() = (flip(), flip())
+  > nested : Test
+  > nested = Case("an exploration inside each execution", fn () -> {
+  >   let outer = explore.all(fn () -> world(fn () -> (flip(), list.length(explore.all(fn () -> world(two))))))
+  >   check.eq(list.length(outer), 2, int.eq, int.show, "outer")
+  > })
+  > abandoned : Test
+  > abandoned = Case("an outer handler abandons the rest", fn () -> {
+  >   let first = handle explore.all(fn () -> world(fn () -> if flip() then stop() else 0)) {
+  >     | return v -> list.length(v)
+  >     | stop() resume k -> 99
+  >   }
+  >   check.eq(first, 99, int.eq, int.show, "abandoned")
+  > })
+  > EOF
+  $ jacquard test --no-cache more.jac; echo "exit:$?"
+  PASS abandoned/an outer handler abandons the rest (1 check)
+  PASS nested/an exploration inside each execution (1 check, 10 executions explored, complete)
+  2 passed, 0 failed, 0 skipped, 0 refused
+  exit:0
+  $ jacquard test --no-cache --seed 1 --schedules 3 more.jac; echo "exit:$?"
+  PASS abandoned/an outer handler abandons the rest (schedules: 3, seed 1)
+  PASS nested/an exploration inside each execution (schedules: 3, seed 1, 30 executions explored, complete)
+  2 passed, 0 failed, 0 skipped, 0 refused
+  exit:0
+
+A bundle runs its test entries one after another. Each entry answers only for the explorations
+capped while it ran: the closing line belongs to the entry that capped, and `b-clean` passes
+between two that do not.
+
+  $ export JACQUARD_PRELUDE=$PWD/../../prelude
+  $ mkdir -p suites && cd suites && mkdir .git
+  $ cat > project.jqd <<'M'
+  > (project-v1 (name "suites") (requires (core "0.2")) (namespace suites) (units "lib.jac")
+  >   (entries (test a-capped (units "capped.jac")) (test b-clean (units "clean.jac"))
+  >     (test c-shared (units "shared.jac")) (test d-shared (units "shared2.jac"))))
+  > M
+  $ cat > lib.jac <<'EOF'
+  > multi effect SuitesFlip where {
+  >   suites.flip : () -> Bool
+  > }
+  > suites.world(body) = handle body() {
+  >   | return v -> v
+  >   | suites.flip() resume k -> k(explore.branch("flip", [False, True]))
+  > }
+  > suites.two() = (suites.flip(), suites.flip())
+  > suites.shared = explore.up-to(3, fn () -> suites.world(suites.two))
+  > EOF
+  $ echo 'suites.reads = Case("reads the shared value", fn () -> check.true(list.empty?(suites.shared), "never"))' > shared.jac
+  $ echo 'suites.reads-again = Case("reads it again", fn () -> check.true(list.empty?(suites.shared), "never"))' > shared2.jac
+  $ cat > capped.jac <<'EOF'
+  > suites.capped = Case("stops at three", fn () ->
+  >   check.eq(list.length(explore.up-to(3, fn () -> suites.world(suites.two))), 3, int.eq, int.show, "kept"))
+  > EOF
+  $ cat > clean.jac <<'EOF'
+  > suites.clean = Case("explores all four", fn () ->
+  >   check.eq(list.length(explore.all(fn () -> suites.world(suites.two))), 4, int.eq, int.show, "all"))
+  > EOF
+  $ jacquard project pin > /dev/null
+  $ jacquard project bundle -o ../suites.bundle > /dev/null
+  $ jacquard project test --bundle ../suites.bundle --seed 1 --no-cache; echo "exit:$?"
+  entry a-capped
+  FAIL suites.capped/stops at three (3 executions explored, capped)
+    ! runtime error: E0905: An exploration stopped at its execution limit. (explore stopped after 3 executions, before every outcome was explored)
+  0 passed, 1 failed, 0 skipped, 0 refused
+  FAIL 1 exploration stopped at the execution limit during this run (E0905)
+  entry b-clean
+  PASS suites.clean/explores all four (1 check, 4 executions explored, complete)
+  1 passed, 0 failed, 0 skipped, 0 refused
+  entry c-shared
+  FAIL suites.reads/reads the shared value (3 executions explored, capped)
+    ! runtime error: E0905: An exploration stopped at its execution limit. (explore stopped after 3 executions, before every outcome was explored)
+  0 passed, 1 failed, 0 skipped, 0 refused
+  FAIL 1 exploration stopped at the execution limit during this run (E0905)
+  entry d-shared
+  FAIL suites.reads-again/reads it again (3 executions explored, capped)
+    ! runtime error: E0905: An exploration stopped at its execution limit. (explore stopped after 3 executions, before every outcome was explored)
+  0 passed, 1 failed, 0 skipped, 0 refused
+  FAIL 1 exploration stopped at the execution limit during this run (E0905)
+  exit:1
+  $ jacquard project test --bundle ../suites.bundle --seed 1 --no-cache b-clean; echo "exit:$?"
+  PASS suites.clean/explores all four (1 check, 4 executions explored, complete)
+  1 passed, 0 failed, 0 skipped, 0 refused
+  exit:0
+
+A capped value in the library fails every entry that reads it, whichever entries ran before: a
+failed value is not kept, so each reader evaluates it, and is capped, again.
+
+  $ jacquard project test --bundle ../suites.bundle --seed 1 --no-cache d-shared; echo "exit:$?"
+  FAIL suites.reads-again/reads it again (3 executions explored, capped)
+    ! runtime error: E0905: An exploration stopped at its execution limit. (explore stopped after 3 executions, before every outcome was explored)
+  0 passed, 1 failed, 0 skipped, 0 refused
+  FAIL 1 exploration stopped at the execution limit during this run (E0905)
+  exit:1

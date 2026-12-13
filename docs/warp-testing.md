@@ -358,10 +358,29 @@ in a test body, a top-level value, a property or a relational case. It never ret
 partial list. If a program catches the failure (an `async.scope` turns it into a `Failed`
 value), the test during which it happened still fails and is not cached, and the run exits
 1 with a closing line naming the number of capped explorations, so no test or run passes on
-executions it skipped. An exploration that an outer handler abandons partway reports only the
-executions it completed. A test that ran several
-explorations reports their sum (a case run under several seeded schedules reports the sum
-over every schedule). `Prop` and relational cases do not print counts. A count is reported by the case
+executions it skipped. An exploration that an outer handler abandons partway never ends,
+so it reports nothing.
+
+The count is the number of executions that finished before the exploration ended, followed by
+one of two words. `complete` means every outcome was explored, including a tree of exactly the
+limit. `capped` means the exploration stopped at its limit with outcomes left; the case fails,
+and the count is the limit, not the size of the tree:
+
+```text
+FAIL over-limit/three of four (3 executions explored, capped)
+```
+
+A test that ran several explorations reports their sum (a case run under several seeded
+schedules reports the sum over every schedule), and is `complete` only when every one of them
+was. An exploration inside an explored thunk runs once for each outer execution that reaches it, and
+each run is counted, so the total is a number of executions run and not a number of distinct paths.
+A case that explored but made no checks reports the count on its `WARN` line. A cached
+result repeats the count it was stored with; a capped case is never cached, so `capped` always
+describes this run. The closing line counts explorations, not executions, and counts only those
+capped during the suite it closes: when one command runs several suites (the test entries of a
+bundle), each suite reports and fails for its own. A top-level value whose exploration is capped
+fails every case that reads it, in every suite: a failed value is not kept, so each reader evaluates
+it again. `Prop` and relational cases do not print counts. A count is reported by the case
 that runs the exploration: an exploration in a top-level value that several cases read is
 evaluated once, so only the first case to read it reports the count (its limit still applies
 to every reader). Check labels inside an explored thunk do not name the path; collect the

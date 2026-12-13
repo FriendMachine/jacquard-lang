@@ -238,7 +238,7 @@ the same test does not hide it.
   exit:0
   $ jacquard test --strict --seed 1 --cache-dir gaps-cache gaps.jac; echo "exit:$?"
   PASS checked/small (prop: 100 cases, seed 1) [cached]
-  UNFINISHED hidden/one empty exploration beside a full one: 1 of its explorations completed no execution [cached]
+  UNFINISHED hidden/one empty exploration beside a full one: an exploration it relies on completed no execution [cached]
   UNFINISHED unchecked/no check: it made no checks [cached]
   1 passed, 0 failed, 0 skipped, 0 refused, 2 unfinished
   cache: 3 hit, 0 ran
@@ -247,7 +247,7 @@ the same test does not hide it.
   exit:1
   $ sed -n 1,3p exhaustive.out
   PASS checked/small (verified exhaustively (4 cases))
-  UNFINISHED hidden/one empty exploration beside a full one: 1 of its explorations completed no execution
+  UNFINISHED hidden/one empty exploration beside a full one: an exploration it relies on completed no execution
   UNFINISHED unchecked/no check: it made no checks
   $ jacquard test --strict --seed 1 --no-cache --samples 0 gaps.jac > nosamples.out; echo "exit:$?"
   exit:1
@@ -266,14 +266,44 @@ An exploration that runs while the test's value is built belongs to every case o
   > }
   > EOF
   $ jacquard test --strict --cache-dir built-cache built.jac; echo "exit:$?"
-  UNFINISHED built/built/first: 1 of its explorations completed no execution
-  UNFINISHED built/built/second: 1 of its explorations completed no execution
+  UNFINISHED built/built/first: an exploration it relies on completed no execution
+  UNFINISHED built/built/second: an exploration it relies on completed no execution
   0 passed, 0 failed, 0 skipped, 0 refused, 2 unfinished
   cache: 0 hit, 2 ran
   exit:1
   $ jacquard test --strict --cache-dir built-cache built.jac > built-cached.out; echo "exit:$?"
   exit:1
   $ grep -c "UNFINISHED.*cached" built-cached.out
+  2
+
+A value computed once and read by several tests counts against each of them, also
+when an ordinary run cached their results first and the first reader has since changed.
+A test that yields no case has made no checks.
+
+  $ cat > shared.jac <<'EOF'
+  > shared = explore.all(fn () -> explore.branch("s", []))
+  > first = Case("x", fn () -> check.true(list.all?(shared, fn (r) -> False), "vacuous"))
+  > second = Case("y", fn () -> check.true(list.all?(shared, fn (r) -> False), "vacuous"))
+  > none = Group("no cases", list.map(shared, fn (r) -> Case("c", fn () -> check.true(True, "t"))))
+  > EOF
+  $ jacquard test --cache-dir shared-cache shared.jac; echo "exit:$?"
+  PASS first/x (1 check, 0 executions explored, complete)
+  WARN none: made no checks
+  PASS second/y (1 check)
+  3 passed, 0 failed, 0 skipped, 0 refused
+  cache: 0 hit, 3 ran
+  exit:0
+  $ sed 's/^first = .*/first = Case("x", fn () -> check.true(True, "fine"))/' shared.jac > edited.jac
+  $ jacquard test --strict --cache-dir shared-cache edited.jac; echo "exit:$?"
+  PASS first/x (1 check)
+  UNFINISHED none: it made no checks; an exploration it relies on completed no execution [cached]
+  UNFINISHED second/y: an exploration it relies on completed no execution [cached]
+  1 passed, 0 failed, 0 skipped, 0 refused, 2 unfinished
+  cache: 2 hit, 1 ran
+  exit:1
+  $ jacquard test --strict --no-cache edited.jac > fresh.out; echo "exit:$?"
+  exit:1
+  $ grep -c "^UNFINISHED" fresh.out
   2
 
 A strict run in which every test is refused ran nothing.

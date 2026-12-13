@@ -233,7 +233,12 @@ type ctx = {
           failure they raise is caught (a task's [failed] value); the test runner fails the test and
           the run on any increase *)
   mutable empty_explorations : int;
-      (** TEST.9: explorations of this whole run that completed no execution *)
+      (** TEST.9: explorations of this whole run that completed no execution, plus one for each read
+          of a top-level value whose computation saw one *)
+  empty_values : (Hash.t, unit) Hashtbl.t;
+      (** TEST.9: top-level values whose computation saw an exploration complete no execution. A
+          value is computed once in a run, so each later read counts again for its reader: otherwise
+          only the first test to read it would answer for it *)
   mutable explored : (int * bool) option;
       (** WARP.1/TEST.4: executions the prelude's [explore.*] combinators reported in this scope and
           whether every one completed; [None] when nothing explored. The test runner reads it per
@@ -333,6 +338,7 @@ let make_ctx store =
     term_guard = None;
     track_coverage = true;
     empty_explorations = 0;
+    empty_values = Hashtbl.create 8;
     explored = None;
     capped_explorations = 0;
     coverage = Hashtbl.create 64;
@@ -2078,6 +2084,8 @@ let rec eval_ref ctx ~trusted (h : Hash.t) (kind : Kernel.refkind) (k : kont) : 
       | None -> (
           match Hashtbl.find_opt ctx.memo h with
           | Some v -> (
+              if Hashtbl.mem ctx.empty_values h then
+                ctx.empty_explorations <- ctx.empty_explorations + 1;
               match Hashtbl.find_opt ctx.evaluator_clean_memo h with
               | Some clean when clean == v -> (
                   match Hashtbl.find_opt ctx.evaluator_mutable_snapshots h with
@@ -2123,6 +2131,7 @@ let rec eval_ref ctx ~trusted (h : Hash.t) (kind : Kernel.refkind) (k : kont) : 
                   let saved_capture = ctx.capture_ops in
                   ctx.capture_ops <- false;
                   let frame = { frame_start = started; completed = []; segment_cells = 0 } in
+                  let empties_at_start = ctx.empty_explorations in
                   let saved_frames = !memo_frames in
                   memo_frames := frame :: saved_frames;
                   let v =
@@ -2145,6 +2154,8 @@ let rec eval_ref ctx ~trusted (h : Hash.t) (kind : Kernel.refkind) (k : kont) : 
                         | [] -> ());
                         raise exn
                   in
+                  if ctx.empty_explorations > empties_at_start then
+                    Hashtbl.replace ctx.empty_values h ();
                   (* the sub-run's trailing cells, charged at its end as a warm replay does *)
                   let tail_cells = frame.segment_cells in
                   let memo_charge =

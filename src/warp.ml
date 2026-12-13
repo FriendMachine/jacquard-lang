@@ -1392,7 +1392,23 @@ let rec run_value ctx ~test_run ~prop_mode ~schedule_plan ~suite_seed ~member ~s
 
 (* the discovered test's caps not attributed to one of its cases fail all its passing outcomes;
    any cap at all keeps the test out of the cache *)
-let taint_capped ctx ~caps_before ~empties_before ~attributed_before outcomes =
+let taint_capped ctx ~name ~caps_before ~empties_before ~attributed_before outcomes =
+  (* TEST.9: a test that yields no case at all still answers: it made no checks *)
+  let outcomes =
+    if outcomes <> [] then outcomes
+    else
+      [
+        {
+          display = name;
+          verdict = Some NoChecks;
+          note = None;
+          coverage = [];
+          cached = false;
+          explored = None;
+          empty = 0;
+        };
+      ]
+  in
   (* TEST.9: an exploration that completed nothing while the test's value was being built (a
      `let` around its cases) belongs to no case; every outcome of the test answers for it *)
   let outcomes =
@@ -1485,7 +1501,7 @@ let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~s
               | Error e -> Error e
               | Ok outcomes ->
                   let outcomes, tainted =
-                    taint_capped ctx ~caps_before ~empties_before ~attributed_before outcomes
+                    taint_capped ctx ~name ~caps_before ~empties_before ~attributed_before outcomes
                   in
                   (* every EXECUTED outcome caches, display and note included, keyed by
                      this test's member hash (a group hash Merkle-covers its members) *)
@@ -1547,7 +1563,8 @@ let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~s
                   | Error error -> Error error
                   | Ok outcomes ->
                       let outcomes, tainted =
-                        taint_capped ctx ~caps_before ~empties_before ~attributed_before outcomes
+                        taint_capped ctx ~name ~caps_before ~empties_before ~attributed_before
+                          outcomes
                       in
                       if
                         (not tainted) && outcomes <> []
@@ -1595,7 +1612,8 @@ let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~s
           (fun v ->
             Result.map
               (fun outcomes ->
-                fst (taint_capped ctx ~caps_before ~empties_before ~attributed_before outcomes))
+                fst
+                  (taint_capped ctx ~name ~caps_before ~empties_before ~attributed_before outcomes))
               (run_value ctx ~test_run ~prop_mode ~schedule_plan:Default_schedule ~suite_seed
                  ~member:h ~schedule_path:[] ~structural_path:[ 0 ] ~display:name v))
 
@@ -1670,7 +1688,7 @@ let strict_reasons ~markers (o : outcome) =
   @
   match (o.explored, o.empty) with
   | Some (0, _), _ -> [ "its exploration completed no execution" ]
-  | _, n when n > 0 -> [ Printf.sprintf "%d of its explorations completed no execution" n ]
+  | _, n when n > 0 -> [ "an exploration it relies on completed no execution" ]
   | _ -> []
 
 let marker_note markers =

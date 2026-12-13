@@ -15,4 +15,7 @@
   depend on which paths ran, survives reformatting, and treats cached results like fresh ones.
 - The prelude identity changes (three new names), so project pins that include it are refreshed.
 
+- A test that yields no case (an empty `Group`) is now reported `WARN <test>: made no checks`;
+  before, it printed nothing.
+
 See `docs/warp-testing.md`, "Unfinished scaffolds and `--strict`".

@@ -482,8 +482,11 @@ PASS twice-explored/twice on every outcome (TODO: state the property) (1 check, 
   is judged on its own: one that completed nothing is not hidden by another in the same test
   that completed something. One that ran while the test's own value was being built (a
   `let` around its cases) counts against every case of that test. A top-level value is
-  computed once in a run, so an empty exploration inside a value that several tests read
-  counts against the first test that reads it, as its executions do.
+  computed once in a run, but an exploration that completed nothing while it was computed
+  counts against every test that reads the value, in whatever order the tests run and whether
+  or not their results come from the cache.
+- yielded no case at all (an empty `Group`, or one built from an empty list): it is reported
+  under the test's own name as having made no checks, in ordinary runs too.
 
 Markers are looked for per top-level test: the cases of one `Group` share its definition, so
 one marker anywhere in the group makes each of its cases unfinished.

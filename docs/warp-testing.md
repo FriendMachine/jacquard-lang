@@ -497,6 +497,61 @@ closing line counts unfinished tests, and any of these makes the run exit 1. A t
 some paths on purpose and still completes an execution passes. Strict mode does not judge
 whether a property you wrote is a good one. Evidence: `test/cli/test-strict.t`.
 
+### A report for machines: `--report FILE`
+
+`jacquard test --report FILE` also writes the run as JSON. What the run prints and its exit
+status do not change. FILE is removed before anything runs and is written only when the suite
+reaches its summary, so a missing report means the run did not get that far (a file that does
+not load, a bad flag). The report holds no timings and no absolute paths; with `--seed` it is
+the same on every run.
+
+```json
+{ "format": "jacquard-test-report", "version": 1,
+  "run": { "strict": false, "seed": 1, "schedules": null,
+           "properties": { "mode": "sampled", "samples": 100 }, "cache": false },
+  "tests": [ { "name": "nine/nine executions", "test": "nine", "kind": "hermetic",
+               "status": "pass", "credited": true,
+               "evidence": "checks", "checks": 1, "cases": null,
+               "exploration": { "executions": 9, "complete": true,
+                                "counts": "completed-executions", "schedules": null },
+               "cached": false, "unfinished": [], "unresolved": [],
+               "detail": null, "failures": null } ],
+  "totals": { "passed": 1, "failed": 0, "skipped": 0, "refused": 0, "incomplete": 0,
+              "unfinished": 0, "cache_hits": 0, "ran": 1 },
+  "tests_discovered": 1, "capped_explorations": 0, "exit": 0 }
+```
+
+One entry of `tests` per verdict the run prints, in the same order:
+
+| field | meaning |
+|---|---|
+| `name`, `test` | the printed label (`<test>/<case label>`, so a nested case names its path) and the top-level test it belongs to |
+| `kind` | `hermetic`, `world` or `relational` |
+| `status` | `pass`, `no-checks` (printed `WARN`), `fail`, `skipped`, `refused` or `incomplete` (ran out of a `--fuel`, `--alloc` or registry budget) |
+| `credited` | whether this run counts the entry as verified: `pass` or `no-checks`, and under `--strict` only with an empty `unfinished` |
+| `evidence` | what a passing count counts: `checks`, `checks-under-schedules`, `sampled-cases` (a `Prop` under sampling), `exhaustive-cases` (a `Prop` verified over its whole domain) or `relational` |
+| `checks`, `cases` | the number of checks, or of property cases; `null` where the other applies or the test did not pass |
+| `exploration` | `null` when the test reported no exploration, which is not zero executions. Otherwise `executions` (completed executions, summed over the test's explorations, nested ones included), `complete` (false when an exploration stopped at its limit), and `counts`: `completed-executions`, or `completed-executions-summed-over-schedules` with the number of `schedules`, which is a sum over runs and not a number of distinct executions |
+| `cached` | whether the verdict was read from the cache; a cached entry otherwise equals the fresh one |
+| `unfinished` | why a strict run would not credit the entry: `scaffold-marker`, `no-checks`, `no-completed-execution`. Filled in whether or not the run is strict |
+| `unresolved` | the scaffold markers the test's definition still reaches |
+| `detail` | the runner's note as printed (sample counts, seeds, refusal reason, budget); for people, not for parsing |
+| `failures` | for `fail`: the failed checks' messages and the runtime error, as printed |
+
+`totals` are the numbers of the closing line (`unfinished` counts only under `--strict`).
+`capped_explorations` is the number of explorations that stopped at their limit during this
+suite, caught or not. `exit` is the process's exit status and follows from the rest: 1 for a
+failure, a capped exploration, or under `--strict` an unfinished entry or no discovered test;
+2 for an incomplete test; otherwise 0.
+
+Version 1 reports what the runner records. It does not report an exploration's limit, how many
+paths were pruned, a count per exploration when a test runs several, or the path of the failing
+execution: an exploring test's failure names the test and its check, and the test itself decides
+which paths its message shows. Failure messages and labels are the test author's text and are
+copied as printed. The `exploration` object is the count schema other reports are meant to reuse
+(`Warp.exploration_json`); the behavior review report (format 1) is read back byte for byte and is
+unchanged. Evidence: `test/cli/test-report.t`.
+
 ## 7. The cache, and what CI stops doing
 
 Hashing is Merkle-transitive: a definition's hash covers the hashes it references,

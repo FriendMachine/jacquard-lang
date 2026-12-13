@@ -1768,6 +1768,172 @@ let render_outcome ?(strict = false) ?(markers = []) (t : totals) (o : outcome) 
   | Some (Pass _ | NoChecks), _ when markers <> [] -> render_plain t o @ [ marker_note markers ]
   | _ -> render_plain t o
 
+(* --- TEST.6: the machine-readable report --- *)
+
+let report_format = "jacquard-test-report"
+let report_version = 1
+
+(** [exploration_json ?schedules explored] is the count schema shared by every report that cites
+    exploration evidence: [null] when the test reported no exploration (which is not the same as
+    zero executions), otherwise the completed executions, whether every outcome was explored, and
+    what the number counts. Under [--schedules N] a test runs N times and the count is the sum over
+    those runs, not a number of distinct executions. *)
+let exploration_json ?schedules (explored : (int * bool) option) : Yojson.Safe.t =
+  match explored with
+  | None -> `Null
+  | Some (executions, complete) ->
+      `Assoc
+        [
+          ("executions", `Int executions);
+          ("complete", `Bool complete);
+          ( "counts",
+            `String
+              (match schedules with
+              | None -> "completed-executions"
+              | Some _ -> "completed-executions-summed-over-schedules") );
+          ("schedules", match schedules with None -> `Null | Some n -> `Int n);
+        ]
+
+let refused_note note = String.length note >= 7 && String.sub note 0 7 = "refused"
+
+(** [outcome_status o] is the verdict as the report names it: pass, no-checks, fail, refused or
+    skipped. *)
+let outcome_status (o : outcome) =
+  match (o.verdict, o.note) with
+  | Some (Pass _), _ -> "pass"
+  | Some NoChecks, _ -> "no-checks"
+  | Some (Fail _), _ -> "fail"
+  | None, Some note when refused_note note -> "refused"
+  | None, _ -> "skipped"
+
+let strict_reason_codes ~markers (o : outcome) =
+  (match markers with [] -> [] | _ -> [ "scaffold-marker" ])
+  @ (match o.verdict with Some NoChecks -> [ "no-checks" ] | _ -> [])
+  @ match o.explored with Some (0, _) -> [ "no-completed-execution" ] | _ -> []
+
+(** [report_outcome ~strict ~markers ~kind ?schedules o] is one entry of the report's [tests] list.
+    [unfinished] and [unresolved] are computed whether or not the run is strict; [credited] says
+    whether this run counts the entry as verified. *)
+let report_outcome ~strict ~markers ~kind ?schedules (o : outcome) : Yojson.Safe.t =
+  let status = outcome_status o in
+  let reasons =
+    match o.verdict with Some (Pass _ | NoChecks) -> strict_reason_codes ~markers o | _ -> []
+  in
+  let strings l = `List (List.map (fun x -> `String x) l) in
+  (* what a passing count counts; the runner's notes are its only record of the lane *)
+  let starts prefix =
+    match o.note with
+    | Some n ->
+        String.length n >= String.length prefix && String.sub n 0 (String.length prefix) = prefix
+    | None -> false
+  in
+  let evidence =
+    if starts "prop:" then "sampled-cases"
+    else if starts "verified" then "exhaustive-cases"
+    else if starts "same under" then "relational"
+    else if starts "schedule" then "checks-under-schedules"
+    else "checks"
+  in
+  let cases = evidence = "sampled-cases" || evidence = "exhaustive-cases" in
+  `Assoc
+    [
+      ("name", `String o.display);
+      ( "test",
+        `String
+          (match String.index_opt o.display '/' with
+          | Some i -> String.sub o.display 0 i
+          | None -> o.display) );
+      ("kind", `String kind);
+      ("status", `String status);
+      ( "credited",
+        `Bool ((status = "pass" || status = "no-checks") && not (strict && reasons <> [])) );
+      ("evidence", `String evidence);
+      ( "checks",
+        match o.verdict with
+        | Some (Pass n) when (not cases) && evidence <> "relational" -> `Int n
+        | Some NoChecks -> `Int 0
+        | _ -> `Null );
+      ("cases", match o.verdict with Some (Pass n) when cases -> `Int n | _ -> `Null);
+      ("exploration", exploration_json ?schedules o.explored);
+      ("cached", `Bool o.cached);
+      ("unfinished", strings reasons);
+      ("unresolved", strings markers);
+      ("detail", match o.note with Some n -> `String n | None -> `Null);
+      ( "failures",
+        match o.verdict with
+        | Some (Fail { soft; hard }) ->
+            `Assoc
+              [
+                ("checks", strings soft);
+                ("error", match hard with Some h -> `String h | None -> `Null);
+              ]
+        | _ -> `Null );
+    ]
+
+(** [report_incomplete ~kind ~name reason] is the entry of a test that ran out of a budget. *)
+let report_incomplete ~kind ~name reason : Yojson.Safe.t =
+  `Assoc
+    [
+      ("name", `String name);
+      ("test", `String name);
+      ("kind", `String kind);
+      ("status", `String "incomplete");
+      ("credited", `Bool false);
+      ("evidence", `String "checks");
+      ("checks", `Null);
+      ("cases", `Null);
+      ("exploration", `Null);
+      ("cached", `Bool false);
+      ("unfinished", `List []);
+      ("unresolved", `List []);
+      ("detail", `String reason);
+      ("failures", `Null);
+    ]
+
+(** [report_run ...] is the whole report as text: the run's settings, one entry per reported verdict
+    in the order printed, the totals of the closing line, and the exit status, which follows from
+    the rest. *)
+let report_run ~strict ~seed ~schedules ~prop_mode ~cache ~(entries : Yojson.Safe.t list)
+    ~(totals : totals) ~discovered ~capped ~exit =
+  let json : Yojson.Safe.t =
+    `Assoc
+      [
+        ("format", `String report_format);
+        ("version", `Int report_version);
+        ( "run",
+          `Assoc
+            [
+              ("strict", `Bool strict);
+              ("seed", `Int seed);
+              ("schedules", match schedules with Some n -> `Int n | None -> `Null);
+              ( "properties",
+                match prop_mode with
+                | Sampling { samples; _ } ->
+                    `Assoc [ ("mode", `String "sampled"); ("samples", `Int samples) ]
+                | Exhaustive { budget } ->
+                    `Assoc [ ("mode", `String "exhaustive"); ("budget", `Int budget) ] );
+              ("cache", `Bool cache);
+            ] );
+        ("tests", `List entries);
+        ( "totals",
+          `Assoc
+            [
+              ("passed", `Int totals.passed);
+              ("failed", `Int totals.failed);
+              ("skipped", `Int totals.skipped);
+              ("refused", `Int totals.refused);
+              ("incomplete", `Int totals.incomplete);
+              ("unfinished", `Int totals.unfinished);
+              ("cache_hits", `Int totals.hits);
+              ("ran", `Int totals.ran);
+            ] );
+        ("tests_discovered", `Int discovered);
+        ("capped_explorations", `Int capped);
+        ("exit", `Int exit);
+      ]
+  in
+  Yojson.Safe.pretty_to_string json ^ "\n"
+
 (** [parse_rings path] reads a rings manifest when one ships with the prelude, for ring-grouped
     coverage rendering; absent or malformed manifests degrade to no grouping. *)
 let parse_rings path : (string * int) list =

@@ -1670,8 +1670,8 @@ let replay_cmd log_file program forks to_n compare prelude =
 
 (* Run the discovered Warp tests with the granted authority and print the suite summary; the exit
    status reflects failures. *)
-let run_suite ?(strict = false) ?fuel ?alloc ?(ceilings = (None, None, None)) ~store ~ctx ~cctx
-    ~allows ~prop_mode ~schedule_plan ~seed ~cache_dir ~no_cache ~default_cache_dir ~coverage
+let run_suite ?(strict = false) ?report ?fuel ?alloc ?(ceilings = (None, None, None)) ~store ~ctx
+    ~cctx ~allows ~prop_mode ~schedule_plan ~seed ~cache_dir ~no_cache ~default_cache_dir ~coverage
     ~prelude ~discover () =
   match Prelude_identity.lookup_kind store "test.run" Resolve.KTerm with
   | None -> print_diags [ cli_diagnostic ~code:"E0702" "prelude has no test.run" ]
@@ -1684,6 +1684,17 @@ let run_suite ?(strict = false) ?fuel ?alloc ?(ceilings = (None, None, None)) ~s
           (* TEST.7: a bundle runs several suites on one evaluator; each suite answers only for
              the explorations capped while it ran *)
           let caps_at_start = Eval.capped_explorations ctx in
+          let entries = ref [] in
+          let kind_of = function
+            | Warp.Hermetic _ -> "hermetic"
+            | Warp.World _ -> "world"
+            | Warp.Relational _ -> "relational"
+          in
+          let schedules =
+            match schedule_plan with
+            | Warp.Seeded_schedules { schedules; _ } -> Some schedules
+            | _ -> None
+          in
           let discovered = discover () in
           let test_hashes =
             List.map
@@ -1748,29 +1759,36 @@ let run_suite ?(strict = false) ?fuel ?alloc ?(ceilings = (None, None, None)) ~s
                     List.iter
                       (fun (o : Warp.outcome) ->
                         List.iter (fun h -> Hashtbl.replace union h ()) o.Warp.coverage;
+                        entries :=
+                          Warp.report_outcome ~strict ~markers:(markers_of d) ~kind:(kind_of d)
+                            ?schedules o
+                          :: !entries;
                         List.iter print_endline
                           (Warp.render_outcome ~strict ~markers:(markers_of d) totals o))
                       !Warp.partial_outcomes;
                     totals.Warp.incomplete <- totals.Warp.incomplete + 1;
-                    (match exhaustion with
-                    | Runtime_err.Alloc_exhausted { model; limit } ->
-                        Printf.printf
-                          "INCOMPLETE %s: allocation budget exhausted (%s, %d cell(s))\n" name model
-                          limit
-                    | Runtime_err.Fuel_exhausted { model; limit } ->
-                        Printf.printf "INCOMPLETE %s: computation fuel exhausted (%s, %d unit(s))\n"
-                          name model limit
-                    | Runtime_err.Ceiling_reached { flag; noun; limit } ->
-                        Printf.printf "INCOMPLETE %s: registry ceiling reached (%s, %d %s(s))\n"
-                          name flag limit noun
-                    | other ->
-                        Printf.printf "INCOMPLETE %s: %s\n" name (Runtime_err.to_string other));
+                    let reason =
+                      match exhaustion with
+                      | Runtime_err.Alloc_exhausted { model; limit } ->
+                          Printf.sprintf "allocation budget exhausted (%s, %d cell(s))" model limit
+                      | Runtime_err.Fuel_exhausted { model; limit } ->
+                          Printf.sprintf "computation fuel exhausted (%s, %d unit(s))" model limit
+                      | Runtime_err.Ceiling_reached { flag; noun; limit } ->
+                          Printf.sprintf "registry ceiling reached (%s, %d %s(s))" flag limit noun
+                      | other -> Runtime_err.to_string other
+                    in
+                    entries := Warp.report_incomplete ~kind:(kind_of d) ~name reason :: !entries;
+                    Printf.printf "INCOMPLETE %s: %s\n" name reason;
                     go rest
                 | Error e, None -> Error e
                 | Ok outcomes, None ->
                     List.iter
                       (fun (o : Warp.outcome) ->
                         List.iter (fun h -> Hashtbl.replace union h ()) o.Warp.coverage;
+                        entries :=
+                          Warp.report_outcome ~strict ~markers:(markers_of d) ~kind:(kind_of d)
+                            ?schedules o
+                          :: !entries;
                         List.iter print_endline
                           (Warp.render_outcome ~strict ~markers:(markers_of d) totals o))
                       outcomes;
@@ -1815,13 +1833,29 @@ let run_suite ?(strict = false) ?fuel ?alloc ?(ceilings = (None, None, None)) ~s
                   "FAIL %d exploration%s stopped at the execution limit during this run (E0905)\n"
                   capped
                   (if capped = 1 then "" else "s");
-              if totals.Warp.failed > 0 || capped > 0 || totals.Warp.unfinished > 0 || nothing_ran
-              then exit_diags
-              else if totals.Warp.incomplete > 0 then exit_runtime
-              else ok))
+              let code =
+                if totals.Warp.failed > 0 || capped > 0 || totals.Warp.unfinished > 0 || nothing_ran
+                then exit_diags
+                else if totals.Warp.incomplete > 0 then exit_runtime
+                else ok
+              in
+              Option.iter
+                (fun path ->
+                  let text =
+                    Warp.report_run ~strict ~seed ~schedules ~prop_mode ~cache:(cache_dir <> None)
+                      ~entries:(List.rev !entries) ~totals ~discovered:(List.length discovered)
+                      ~capped ~exit:code
+                  in
+                  let oc = open_out path in
+                  output_string oc text;
+                  close_out oc)
+                report;
+              code))
 
-let test_cmd ?(strict = false) files allows prelude cache_dir no_cache coverage seed samples
+let test_cmd ?(strict = false) ?report files allows prelude cache_dir no_cache coverage seed samples
     exhaustive budget schedules fuel alloc ceilings =
+  (* TEST.6: a report left by an earlier run must not be read as this run's *)
+  Option.iter (fun path -> if Sys.file_exists path then Sys.remove path) report;
   let configuration =
     match (schedules, seed) with
     | Some count, _ when count <= 0 ->
@@ -1940,7 +1974,7 @@ let test_cmd ?(strict = false) files allows prelude cache_dir no_cache coverage 
                                  ("max-channels", max_channels);
                                  ("max-frontier", max_frontier);
                                ]);
-                          run_suite ~strict ?fuel ?alloc ~ceilings ~store ~ctx ~cctx ~allows
+                          run_suite ~strict ?report ?fuel ?alloc ~ceilings ~store ~ctx ~cctx ~allows
                             ~prop_mode ~schedule_plan ~seed ~cache_dir ~no_cache
                             ~default_cache_dir:"test-cache" ~coverage ~prelude
                             ~discover:(fun () -> Warp.discover store cctx)
@@ -3176,12 +3210,12 @@ let scaffold_cmd files prelude =
   | [ file ] -> refuse (file ^ " is not a .jac source file")
   | _ -> refuse "--scaffold takes exactly one FILE"
 
-let test_or_scaffold scaffold strict files allows prelude cache_dir no_cache coverage seed samples
-    exhaustive budget schedules fuel alloc ceilings =
+let test_or_scaffold scaffold strict report files allows prelude cache_dir no_cache coverage seed
+    samples exhaustive budget schedules fuel alloc ceilings =
   if scaffold then scaffold_cmd files prelude
   else
-    test_cmd ~strict files allows prelude cache_dir no_cache coverage seed samples exhaustive budget
-      schedules fuel alloc ceilings
+    test_cmd ~strict ?report files allows prelude cache_dir no_cache coverage seed samples
+      exhaustive budget schedules fuel alloc ceilings
 
 let strict_arg =
   Arg.(
@@ -3192,6 +3226,18 @@ let strict_arg =
            (scaffold.todo-outcomes, scaffold.todo-property, scaffold.todo-argument), makes no \
            checks, or explores without completing an execution is reported UNFINISHED, and so is a \
            run that discovers no test. Any of these exits 1.")
+
+let report_arg =
+  Arg.(
+    value
+    & opt (some string) None
+    & info [ "report" ] ~docv:"FILE"
+        ~doc:
+          "Also write the run as JSON to FILE (TEST.6; format jacquard-test-report, version 1): \
+           one entry per reported verdict with its checks, exploration count, cache provenance and \
+           unfinished-scaffold state, then the totals and the exit status. What the run prints and \
+           its exit status do not change. FILE is removed first and is written only when the suite \
+           ran to its summary.")
 
 let scaffold_arg =
   Arg.(
@@ -3291,7 +3337,7 @@ let test_t =
           test.run, the world lane behind --allow grants.")
     Term.(
       const (configure_diagnostics test_or_scaffold)
-      $ diagnostic_format_arg $ scaffold_arg $ strict_arg $ test_files_arg $ allows_arg
+      $ diagnostic_format_arg $ scaffold_arg $ strict_arg $ report_arg $ test_files_arg $ allows_arg
       $ prelude_arg $ cache_dir_arg $ no_cache_arg $ coverage_arg $ seed_arg $ samples_arg
       $ exhaustive_arg $ budget_arg $ schedules_arg $ test_fuel_arg $ test_alloc_arg
       $ test_ceilings_arg)

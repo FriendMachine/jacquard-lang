@@ -68,6 +68,7 @@ let diagnostic_summary = function
   | "E1007" -> "Relational runs cannot be called equal"
   | "E1016" -> "Exploration recording cannot proceed"
   | "E1017" -> "Test scaffold cannot be generated"
+  | "E1020" -> "The test report cannot be written"
   | "E1101" -> "Program is outside the native v1 compilation subset"
   | "E1102" -> "Program requires the interpreter tier"
   | "E1103" -> "Native build could not complete"
@@ -106,6 +107,8 @@ let diagnostic_next_step = function
   | "E1017" ->
       "Pass one .jac file of declarations that checks, declares a `multi` effect, and binds no \
        name the scaffold defines or relies on; any diagnostics after this one say what failed."
+  | "E1020" ->
+      "Pass --report a new file path in an existing directory, different from every test file."
   | "E1101" -> "Run the program with the interpreter or rewrite the unsupported construct."
   | "E1102" -> "Run this program with the interpreter."
   | "E1103" -> "Correct the native toolchain or build input and try again."
@@ -1798,7 +1801,7 @@ let run_suite ?(strict = false) ?report ?fuel ?alloc ?(ceilings = (None, None, N
           | Error e ->
               print_runtime_error (Runtime_err.Type_error ("test runner error: " ^ e));
               exit_runtime
-          | Ok () ->
+          | Ok () -> (
               Printf.printf "%d passed, %d failed, %d skipped, %d refused" totals.Warp.passed
                 totals.Warp.failed totals.Warp.skipped totals.Warp.refused;
               if bounded then Printf.printf ", %d incomplete" totals.Warp.incomplete;
@@ -1839,146 +1842,177 @@ let run_suite ?(strict = false) ?report ?fuel ?alloc ?(ceilings = (None, None, N
                 else if totals.Warp.incomplete > 0 then exit_runtime
                 else ok
               in
-              Option.iter
+              Option.map
                 (fun path ->
                   let text =
                     Warp.report_run ~strict ~seed ~schedules ~prop_mode ~cache:(cache_dir <> None)
                       ~entries:(List.rev !entries) ~totals ~discovered:(List.length discovered)
                       ~capped ~exit:code
                   in
-                  let oc = open_out path in
-                  output_string oc text;
-                  close_out oc)
-                report;
-              code))
+                  try
+                    let oc = open_out path in
+                    output_string oc text;
+                    close_out oc;
+                    None
+                  with Sys_error message -> Some message)
+                report
+              |> function
+              | Some (Some message) ->
+                  ignore (print_diags [ cli_diagnostic ~code:"E1020" message ]);
+                  if code = ok then exit_diags else code
+              | _ -> code)))
 
 let test_cmd ?(strict = false) ?report files allows prelude cache_dir no_cache coverage seed samples
     exhaustive budget schedules fuel alloc ceilings =
-  (* TEST.6: a report left by an earlier run must not be read as this run's *)
-  Option.iter (fun path -> if Sys.file_exists path then Sys.remove path) report;
-  let configuration =
-    match (schedules, seed) with
-    | Some count, _ when count <= 0 ->
-        Error
-          [
-            cli_diagnostic ~code:"E0908" ~hint:"pass --schedules N with N greater than zero"
-              "--schedules must be positive";
-          ]
-    | Some _, None ->
-        Error
-          [
-            cli_diagnostic ~code:"E0908" ~hint:"add an explicit --seed S"
-              "--schedules requires --seed so every interleaving is reproducible";
-          ]
-    | Some schedules, Some seed ->
-        let command =
-          String.concat " "
-            ([ "jacquard"; "test" ] @ List.map Filename.quote files
-            @ [
-                "--prelude";
-                Filename.quote (prelude_dir_of prelude);
-                "--schedules";
-                string_of_int schedules;
-                "--seed";
-                string_of_int seed;
-                "--no-cache";
-              ])
+  (* TEST.6: a report left by an earlier run must not be read as this run's; the path is
+     checked before anything runs, because the old file is removed first *)
+  let report_refusal =
+    match report with
+    | None -> None
+    | Some path -> (
+        let same a b =
+          a = b
+          || try Unix.realpath a = Unix.realpath b with Unix.Unix_error _ | Sys_error _ -> false
         in
-        Ok (seed, Warp.Seeded_schedules { seed; schedules; replay_command = command })
-    | None, seed ->
-        let seed =
-          match seed with
-          | Some seed -> seed
-          | None ->
-              Random.self_init ();
-              Random.bits ()
-        in
-        Ok (seed, Warp.Default_schedule)
+        if List.exists (same path) files then
+          Some (path ^ " is one of the test files; the report would replace it")
+        else if Sys.file_exists path && Sys.is_directory path then Some (path ^ " is a directory")
+        else
+          let dir = Filename.dirname path in
+          if not (Sys.file_exists dir && Sys.is_directory dir) then
+            Some (Printf.sprintf "%s: the directory %s does not exist" path dir)
+          else
+            try
+              if Sys.file_exists path then Sys.remove path;
+              None
+            with Sys_error message -> Some message)
   in
-  match configuration with
-  | Error diagnostics -> print_diags diagnostics
-  | Ok (seed, schedule_plan) -> (
-      match open_ctx ~prelude ~store_dir:None with
-      | Error ds -> print_diags ds
-      | Ok (store, ctx) -> (
-          (* the whole suite is one invocation: grants, coverage, and Once resumptions *)
-          Eval.with_invocation ctx
-          @@ fun _invocation ->
-          let prop_mode =
-            if exhaustive then Warp.Exhaustive { budget } else Warp.Sampling { seed; samples }
-          in
-          let rec grant_all = function
-            | [] -> Ok ()
-            | a :: rest -> (
-                match Prelude.grant ctx a ~infer_cache:None ~out:print_string ~seed with
-                | Ok () -> grant_all rest
-                | Error ds -> Error ds)
-          in
-          match grant_all allows with
+  match report_refusal with
+  | Some cause -> print_diags [ cli_diagnostic ~code:"E1020" cause ]
+  | None -> (
+      let configuration =
+        match (schedules, seed) with
+        | Some count, _ when count <= 0 ->
+            Error
+              [
+                cli_diagnostic ~code:"E0908" ~hint:"pass --schedules N with N greater than zero"
+                  "--schedules must be positive";
+              ]
+        | Some _, None ->
+            Error
+              [
+                cli_diagnostic ~code:"E0908" ~hint:"add an explicit --seed S"
+                  "--schedules requires --seed so every interleaving is reproducible";
+              ]
+        | Some schedules, Some seed ->
+            let command =
+              String.concat " "
+                ([ "jacquard"; "test" ] @ List.map Filename.quote files
+                @ [
+                    "--prelude";
+                    Filename.quote (prelude_dir_of prelude);
+                    "--schedules";
+                    string_of_int schedules;
+                    "--seed";
+                    string_of_int seed;
+                    "--no-cache";
+                  ])
+            in
+            Ok (seed, Warp.Seeded_schedules { seed; schedules; replay_command = command })
+        | None, seed ->
+            let seed =
+              match seed with
+              | Some seed -> seed
+              | None ->
+                  Random.self_init ();
+                  Random.bits ()
+            in
+            Ok (seed, Warp.Default_schedule)
+      in
+      match configuration with
+      | Error diagnostics -> print_diags diagnostics
+      | Ok (seed, schedule_plan) -> (
+          match open_ctx ~prelude ~store_dir:None with
           | Error ds -> print_diags ds
-          | Ok () -> (
-              (* test files are declarations only: a top-level expression is a mistake *)
-              let loaded = ref [] in
-              let load_file file =
-                (* declarations only, and nothing runs until every file is loaded, so the
-                   names index is written once per file *)
-                Frontend.walk ~coalesce_names:true ~on_parsed:print_warnings ~syntax:Auto ~file
-                  store (read_file file)
-                  ~before_resolve:(function
-                    | Kernel.Expr _ ->
-                        Error
-                          [
-                            cli_diagnostic ~code:"E1001"
-                              (Printf.sprintf
-                                 "%s: test files hold declarations only; found a top-level \
-                                  expression"
-                                 file);
-                          ]
-                    | Kernel.Decl _ -> Ok ())
-                  ~on_installed:(fun d _hashes ->
-                    loaded := d :: !loaded;
-                    Ok ())
+          | Ok (store, ctx) -> (
+              (* the whole suite is one invocation: grants, coverage, and Once resumptions *)
+              Eval.with_invocation ctx
+              @@ fun _invocation ->
+              let prop_mode =
+                if exhaustive then Warp.Exhaustive { budget } else Warp.Sampling { seed; samples }
               in
-              let rec load_all = function
+              let rec grant_all = function
                 | [] -> Ok ()
-                | f :: rest -> ( match load_file f with Ok () -> load_all rest | e -> e)
+                | a :: rest -> (
+                    match Prelude.grant ctx a ~infer_cache:None ~out:print_string ~seed with
+                    | Ok () -> grant_all rest
+                    | Error ds -> Error ds)
               in
-              match load_all files with
+              match grant_all allows with
               | Error ds -> print_diags ds
               | Ok () -> (
-                  match Frontend.make_checker store with
+                  (* test files are declarations only: a top-level expression is a mistake *)
+                  let loaded = ref [] in
+                  let load_file file =
+                    (* declarations only, and nothing runs until every file is loaded, so the
+                   names index is written once per file *)
+                    Frontend.walk ~coalesce_names:true ~on_parsed:print_warnings ~syntax:Auto ~file
+                      store (read_file file)
+                      ~before_resolve:(function
+                        | Kernel.Expr _ ->
+                            Error
+                              [
+                                cli_diagnostic ~code:"E1001"
+                                  (Printf.sprintf
+                                     "%s: test files hold declarations only; found a top-level \
+                                      expression"
+                                     file);
+                              ]
+                        | Kernel.Decl _ -> Ok ())
+                      ~on_installed:(fun d _hashes ->
+                        loaded := d :: !loaded;
+                        Ok ())
+                  in
+                  let rec load_all = function
+                    | [] -> Ok ()
+                    | f :: rest -> ( match load_file f with Ok () -> load_all rest | e -> e)
+                  in
+                  match load_all files with
                   | Error ds -> print_diags ds
-                  | Ok cctx -> (
-                      (* an ill-typed test must FAIL the run, not silently vanish from
-                     discovery (review finding: false green) *)
-                      let rec check_loaded = function
-                        | [] -> Ok ()
-                        | d :: rest -> (
-                            match Check.check_top cctx (Kernel.Decl d) with
-                            | Error ds -> Error ds
-                            | Ok { Check.warnings; _ } ->
-                                List.iter print_diagnostic warnings;
-                                check_loaded rest)
-                      in
-                      match check_loaded (List.rev !loaded) with
+                  | Ok () -> (
+                      match Frontend.make_checker store with
                       | Error ds -> print_diags ds
-                      | Ok () ->
-                          Warp.fuel_budget := fuel;
-                          Warp.alloc_budget := alloc;
-                          (let max_tasks, max_channels, max_frontier = ceilings in
-                           Warp.ceiling_budgets :=
-                             List.filter_map
-                               (fun (flag, limit) -> Option.map (fun n -> (flag, n)) limit)
-                               [
-                                 ("max-tasks", max_tasks);
-                                 ("max-channels", max_channels);
-                                 ("max-frontier", max_frontier);
-                               ]);
-                          run_suite ~strict ?report ?fuel ?alloc ~ceilings ~store ~ctx ~cctx ~allows
-                            ~prop_mode ~schedule_plan ~seed ~cache_dir ~no_cache
-                            ~default_cache_dir:"test-cache" ~coverage ~prelude
-                            ~discover:(fun () -> Warp.discover store cctx)
-                            ())))))
+                      | Ok cctx -> (
+                          (* an ill-typed test must FAIL the run, not silently vanish from
+                     discovery (review finding: false green) *)
+                          let rec check_loaded = function
+                            | [] -> Ok ()
+                            | d :: rest -> (
+                                match Check.check_top cctx (Kernel.Decl d) with
+                                | Error ds -> Error ds
+                                | Ok { Check.warnings; _ } ->
+                                    List.iter print_diagnostic warnings;
+                                    check_loaded rest)
+                          in
+                          match check_loaded (List.rev !loaded) with
+                          | Error ds -> print_diags ds
+                          | Ok () ->
+                              Warp.fuel_budget := fuel;
+                              Warp.alloc_budget := alloc;
+                              (let max_tasks, max_channels, max_frontier = ceilings in
+                               Warp.ceiling_budgets :=
+                                 List.filter_map
+                                   (fun (flag, limit) -> Option.map (fun n -> (flag, n)) limit)
+                                   [
+                                     ("max-tasks", max_tasks);
+                                     ("max-channels", max_channels);
+                                     ("max-frontier", max_frontier);
+                                   ]);
+                              run_suite ~strict ?report ?fuel ?alloc ~ceilings ~store ~ctx ~cctx
+                                ~allows ~prop_mode ~schedule_plan ~seed ~cache_dir ~no_cache
+                                ~default_cache_dir:"test-cache" ~coverage ~prelude
+                                ~discover:(fun () -> Warp.discover store cctx)
+                                ()))))))
 
 type diff_operand = Source_file | Store_dir | Missing | Unsupported
 

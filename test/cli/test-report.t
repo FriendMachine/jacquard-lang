@@ -422,17 +422,17 @@ limit is run again.
   ---
   >     "cache_hits": 9,
   >     "ran": 1
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 2: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 3: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 4: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 5: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 6: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 7: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 8: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 9: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 10: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 11: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cache_hits:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 12: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: ran:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 2: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 3: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 4: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 5: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 6: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 7: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 8: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 9: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 10: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 11: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cache_hits:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 12: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: ran:: not found
   [127]
   $ grep -c '"cached": true' warm.json
   9
@@ -548,6 +548,27 @@ before its summary leaves no report behind.
   exit:1
   $ ls gone.json 2>&1 | grep -c "No such file"
   1
+
+The report path is checked before any test runs, because an existing file is removed
+first: a test file, a directory or a path in a missing directory is refused (E1020).
+
+  $ cp budget.jac keep.jac
+  $ jacquard test --report keep.jac keep.jac > refuse.out 2>&1; echo "exit:$?"
+  exit:1
+  $ sed -n 1,2p refuse.out
+  error[E1020]: The test report cannot be written
+    Cause: keep.jac is one of the test files; the report would replace it
+  $ cmp keep.jac budget.jac && echo "source kept"
+  source kept
+  $ mkdir adir
+  $ jacquard test --report adir keep.jac > refuse-dir.out 2>&1; echo "exit:$?"
+  exit:1
+  $ sed -n 2p refuse-dir.out
+    Cause: adir is a directory
+  $ jacquard test --report missing/r.json keep.jac > refuse-missing.out 2>&1; echo "exit:$?"
+  exit:1
+  $ sed -n 2p refuse-missing.out
+    Cause: missing/r.json: the directory missing does not exist
 
 An empty strict run reports that nothing was discovered.
 

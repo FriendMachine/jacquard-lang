@@ -502,7 +502,8 @@ whether a property you wrote is a good one. Evidence: `test/cli/test-strict.t`.
 `jacquard test --report FILE` also writes the run as JSON. What the run prints and its exit
 status do not change. FILE is removed before anything runs and is written only when the suite
 reaches its summary, so a missing report means the run did not get that far (a file that does
-not load, a bad flag). The report holds no timings and no absolute paths; with `--seed` it is
+not load, a bad flag). The path is checked first: one of the test files, a directory, or a path
+in a directory that does not exist is refused with E1020 before any test runs. The report holds no timings and no absolute paths; with `--seed` it is
 the same on every run.
 
 ```json

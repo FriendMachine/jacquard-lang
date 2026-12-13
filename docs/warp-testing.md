@@ -452,7 +452,16 @@ A test whose definition still reaches a marker, through any chain of references,
 not from labels, comments or TODO text, and not from what a run happened to execute: a marker
 on a path the test never takes counts, reformatting changes nothing, and a result read from
 the cache is judged the same way as a fresh one. A `[]`, `0`, `False` or `True` you write
-yourself is your value, never a placeholder.
+yourself is your value, never a placeholder, and so is a helper of your own such as
+`none() = []` or `keep(x) = x`: definitions are stored by content, so each marker's body
+carries a text that makes its identity its own.
+
+Whether a test is unfinished is never stored. It is recomputed on every run from the test's
+definition, so the result cache needs no new field and an entry written by an older build or
+by an ordinary run cannot grant a strict pass. Replacing a marker changes the test's identity,
+which makes its cached result stale in the usual way. The three markers are prelude
+definitions: adding them changed the prelude's identity once, and the pins of projects that
+record it were refreshed.
 
 An ordinary run reports such a test as it ran and adds a note naming the markers left:
 

@@ -95,6 +95,37 @@ ruled out) and still completes an execution.
   2 passed, 0 failed, 0 skipped, 0 refused, 0 unfinished
   exit:0
 
+Definitions are stored by content, so the markers carry bodies no one writes by
+accident: hand-written helpers that behave like them are ordinary code. A finished
+test beside an unfinished one is judged on its own. In `early`, only the default
+argument is left: `twice-heads` returns before `count` is ever performed.
+
+  $ cat > hand.jac <<'EOF'
+  > none() = []
+  > keep(x) = x
+  > always(run) = True
+  > coin-world(body) = handle body() {
+  >   | return v -> v
+  >   | flip() resume k -> k(explore.branch("flip", [True]))
+  >   | count() resume k -> k(explore.branch("count", none()))
+  > }
+  > hand : Test
+  > hand = Case("hand-written helpers", fn () -> {
+  >   let runs = explore.all(fn () -> coin-world(fn () -> twice(keep(4))))
+  >   check.true(list.all?(runs, fn (run) -> always(run)), "holds")
+  > })
+  > early : Test
+  > early = Case("default argument left", fn () -> {
+  >   let runs = explore.all(fn () -> coin-world(fn () -> twice(scaffold.todo-argument(0))))
+  >   check.true(list.all?(runs, fn (run) -> match run { | (value, _) -> eq(value, 0) }), "zero")
+  > })
+  > EOF
+  $ jacquard test --strict --no-cache coin.jac hand.jac; echo "exit:$?"
+  UNFINISHED early/default argument left: it still uses scaffold.todo-argument
+  PASS hand/hand-written helpers (1 check, 1 execution explored, complete)
+  1 passed, 0 failed, 0 skipped, 0 refused, 1 unfinished
+  exit:1
+
 The replaced property does its job: a version with a bug fails it.
 
   $ sed 's/then n else/then int.add(n, 7) else/' coin.jac > bug.jac
@@ -133,6 +164,20 @@ that finds no test are not credited either. Without `--strict` the first two pas
   UNFINISHED nothing-explored/every run is small: its exploration completed no execution
   0 passed, 0 failed, 0 skipped, 0 refused, 2 unfinished
   exit:1
+
+Results cached by an ordinary run are not credited by a later strict run.
+
+  $ jacquard test --cache-dir empty-cache coin.jac empty.jac > warm.out; echo "exit:$?"
+  exit:0
+  $ jacquard test --strict --cache-dir empty-cache coin.jac empty.jac; echo "exit:$?"
+  UNFINISHED no-checks/looks only: it made no checks [cached]
+  UNFINISHED nothing-explored/every run is small: its exploration completed no execution [cached]
+  0 passed, 0 failed, 0 skipped, 0 refused, 2 unfinished
+  cache: 2 hit, 0 ran
+  exit:1
+
+A file with no function the scaffold can explore yields no test, and so no credit.
+
   $ cat > holder.jac <<'EOF'
   > multi effect Coin where {
   >   flip : () -> Bool

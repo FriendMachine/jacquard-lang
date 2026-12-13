@@ -398,8 +398,11 @@ a test source to save next to it, then run with `jacquard test FILE.jac FILE-exp
   FILE installs, by identity, and declarations in raw `jqd { }` blocks count. A name means its
   last declaration, but an operation keeps the type it was declared against: when a later type
   takes that type's constructor names, the operation's outcomes become a TODO list. An effect
-  FILE declares again later, one with type parameters and one that is not `multi` are not
-  explored, and a comment says which and why;
+  FILE declares again later with a different declaration, one whose operation name a later
+  effect also declares (a handler clause names its operation, and the name now means the later
+  one), one with type parameters, one with no operations and one that is not `multi` are not
+  explored, and a comment says which and why. A declaration repeated unchanged is the same
+  declaration;
 - for each top-level function whose checked effects are exactly one of those effects, a `Case` that
   explores it with placeholder arguments (`0`, `""`, `False`, `0.0`, `[]`, `()`, and `0` for a
   type variable) and checks a property left as `True`, with TODO in its label. Replace the

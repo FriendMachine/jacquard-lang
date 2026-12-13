@@ -364,6 +364,67 @@ returns an effectful function is not an entry point. A scaffold without a Case s
   0 passed, 0 failed, 0 skipped, 0 refused
   exit:0
 
+A definition or an effect repeated unchanged is one declaration: one Case, no comment.
+
+  $ cat > repeated.jac <<'EOF'
+  > multi effect Coin where {
+  >   flip : () -> Bool
+  > }
+  > multi effect Coin where {
+  >   flip : () -> Bool
+  > }
+  > g() = flip()
+  > type Gap = | Gap
+  > g() = flip()
+  > EOF
+  $ jacquard test --scaffold repeated.jac > repeated-explore-test.jac; echo "exit:$?"
+  exit:0
+  $ grep -E "^-- TODO|^-- No Case|not explored|-explored =" repeated-explore-test.jac
+  g-explored =
+  $ jacquard test --no-cache repeated.jac repeated-explore-test.jac; echo "exit:$?"
+  PASS g-explored/g on every outcome (TODO: state the property) (1 check, 2 executions explored, complete)
+  1 passed, 0 failed, 0 skipped, 0 refused
+  exit:0
+
+Two effects that declare an operation of the same name: a handler clause names the
+operation, and the name now means the later one, so only the later effect is explored.
+
+  $ cat > shared.jac <<'EOF'
+  > multi effect First where {
+  >   flip : () -> Bool
+  > }
+  > f() = flip()
+  > multi effect Second where {
+  >   flip : () -> Bool
+  > }
+  > g() = flip()
+  > EOF
+  $ jacquard test --scaffold shared.jac > shared-explore-test.jac; echo "exit:$?"
+  exit:0
+  $ grep -E "^-- TODO|^-- No Case|not explored|-explored =" shared-explore-test.jac
+  -- First is not explored: a later declaration took the name of its operation flip.
+  -- TODO: f performs First, which is not explored (a later declaration took the name of its operation flip); write its case.
+  g-explored =
+  $ jacquard test --no-cache shared.jac shared-explore-test.jac; echo "exit:$?"
+  PASS g-explored/g on every outcome (TODO: state the property) (1 check, 2 executions explored, complete)
+  1 passed, 0 failed, 0 skipped, 0 refused
+  exit:0
+
+An effect made `once` by a later declaration is named once in the refusal.
+
+  $ cat > multionce.jac <<'EOF'
+  > multi effect E where {
+  >   pick : () -> Bool
+  > }
+  > once effect E where {
+  >   pick : () -> Bool
+  > }
+  > EOF
+  $ jacquard test --scaffold multionce.jac > multionce.out 2>&1; echo "exit:$?"
+  exit:1
+  $ sed -n 2p multionce.out
+    Cause: multionce.jac declares no effect the scaffold can explore: E is skipped because it is not `multi`
+
 When no effect can be explored the refusal says why for each, and a directory is refused.
 
   $ cat > skipped.jac <<'EOF'

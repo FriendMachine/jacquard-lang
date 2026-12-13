@@ -125,6 +125,9 @@ type installed_effect = {
   ops : installed_op list;
   ehashes : Hash.t list;  (** the identities this declaration introduced *)
   current : bool;  (** whether the effect's name is still bound to this declaration *)
+  taken_ops : string list;
+      (** operations whose names a later declaration took: a handler clause, written by name, would
+          answer the other operation *)
 }
 
 (* A top-level term FILE installs, as checked: [current] when its name is still bound to it. *)
@@ -190,6 +193,21 @@ let model_of ?(bound = fun _ _ -> None) (tops : (Kernel.top * Canon.decl_hashes 
                   evars;
                   ehashes = hashes_of identity;
                   current = is_current Resolve.KEffect ename identity;
+                  taken_ops =
+                    List.filter_map
+                      (fun (o : Kernel.opspec) ->
+                        match (identity, bound o.op_name Resolve.KOp) with
+                        | Some (ids : Canon.decl_hashes), Some now ->
+                            if
+                              (* an effect and its operation may share a spelling: any identity
+                               this declaration introduced under the name will do *)
+                              List.exists
+                                (fun (n, mine) -> n = o.op_name && Hash.equal mine now)
+                                ids.named
+                            then None
+                            else Some o.op_name
+                        | _ -> None)
+                      ops;
                   ops =
                     List.map
                       (fun (o : Kernel.opspec) ->
@@ -204,9 +222,13 @@ let model_of ?(bound = fun _ _ -> None) (tops : (Kernel.top * Canon.decl_hashes 
               in
               (* every declaration is kept: a function checked against an earlier declaration of
                  the name performs that one, not the one the name is bound to now *)
+              (* a declaration repeated unchanged is the same declaration: one record *)
               let effects =
-                List.map
-                  (fun x -> if x.ename = ename then { x with current = false } else x)
+                List.filter_map
+                  (fun x ->
+                    if x.ename <> ename then Some x
+                    else if x.ehashes <> [] && x.ehashes = e.ehashes then None
+                    else Some { x with current = false })
                   model.effects
                 @ [ { e with current = e.current || bound ename Resolve.KEffect = None } ]
               in
@@ -260,7 +282,8 @@ let generate ?(installed = no_names) ~model ~file ~(tops : Surface_ast.top list)
      be flagged (W1201), so it takes a suffix until it is free *)
   let rec local name = if List.mem name own_cons then local (name ^ "x") else name in
   let explorable (e : installed_effect) =
-    e.current && e.evars = [] && e.ops <> [] && List.for_all (fun o -> o.omode = Kernel.Multi) e.ops
+    e.current && e.taken_ops = [] && e.evars = [] && e.ops <> []
+    && List.for_all (fun o -> o.omode = Kernel.Multi) e.ops
   in
   let effect_of hash =
     List.find_opt
@@ -274,6 +297,9 @@ let generate ?(installed = no_names) ~model ~file ~(tops : Surface_ast.top list)
   in
   let why_skipped (e : installed_effect) =
     if not e.current then "a later declaration of the name replaces it"
+    else if e.taken_ops <> [] then
+      Printf.sprintf "a later declaration took the name of its operation %s"
+        (String.concat ", " (List.map term e.taken_ops))
     else if e.evars <> [] then "it takes parameters"
     else if e.ops = [] then "it has no operations"
     else "it is not `multi`"
@@ -281,9 +307,17 @@ let generate ?(installed = no_names) ~model ~file ~(tops : Surface_ast.top list)
   let skipped_effects =
     List.filter_map
       (fun (e : installed_effect) ->
-        if explorable e then None
+        (* one line per name: an earlier declaration is mentioned only when the current one of
+           that name is explored *)
+        let current_skipped =
+          List.exists
+            (fun (x : installed_effect) -> x.ename = e.ename && x.current && not (explorable x))
+            model.effects
+        in
+        if explorable e || ((not e.current) && current_skipped) then None
         else Some (Surface_name.render Surface_name.Effect e.ename, why_skipped e))
       model.effects
+    |> List.sort_uniq compare
   in
   if effects = [] then
     match skipped_effects with
@@ -431,7 +465,13 @@ let generate ?(installed = no_names) ~model ~file ~(tops : Surface_ast.top list)
                model.types_by_name
            in
            e.current && not accessor)
-         entries);
+         (* a definition repeated unchanged is listed once per occurrence: one decision a name *)
+         (List.fold_left
+            (fun kept (e : entry) ->
+              if List.exists (fun (k : entry) -> k.name = e.name && k.current = e.current) kept then
+                kept
+              else kept @ [ e ])
+            [] entries));
     if !cases = 0 then
       line
         "-- No Case was generated: no function of %s performs exactly one explored effect and \

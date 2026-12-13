@@ -3,5 +3,5 @@
   (requires (core "0.2"))
   (namespace client)
   (units "client.jac")
-  (deps (dep (as nel) (path "../nel") (pin #896fd62d0a8147d2f35779bafeda330ad32e086dd4ceb84228301a35a6e01ba7)) (dep (as prob) (path "../prob") (pin #5a7c5db02180ebee4ac9acce4ffd2d7af5d5d0269ab919b1f609a222b3b914bb)) (dep (as req) (path "../req") (pin #dd711b03f87f18d2d15cedc82f109dccc965911b43586eaec00a02b1f9ccda26)))
+  (deps (dep (as nel) (path "../nel") (pin #b6a0a5cf4b6a3244a9969f8fb5be7b66bd39aef614750643d4726436416df0f9)) (dep (as prob) (path "../prob") (pin #184e729ec38c93212803deffa72082b313baa4795b1d443138e549092aed64a5)) (dep (as req) (path "../req") (pin #6ebbb79821a70a689a57941cf6e825be66a6880e6fe80eb5dafb85a6ef1d6c5f)))
   (entries (run demo (units "demo.jac") (grants console) (native))))

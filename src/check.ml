@@ -327,6 +327,7 @@ let diagnostic_summary = function
   | "E0836" -> "A capability type cannot be stored in a declaration"
   | "E0837" -> "An effect performed in a task is not handled inside the task"
   | "E0838" -> "An effect performed in an inference model is not handled inside the model"
+  | "E0839" -> "An effect performed in a traced exploration is not handled by its world"
   | "E0907" -> "A scoped task or channel handle is invalid"
   | code -> "Checker rejected the program (" ^ code ^ ")"
 
@@ -357,6 +358,7 @@ let diagnostic_next_step = function
   | "E0836" -> "Carry a capability through a type parameter instead of a fixed field type."
   | "E0837" -> "Handle the effect inside the thunk passed to async.spawn or async.scope."
   | "E0838" -> "Handle the effect inside the thunk passed to dist.sample-lw."
+  | "E0839" -> "Handle the effect inside the world passed to explore.traced."
   | "E0907" -> "Use the handle only inside the exact async.scope that created it."
   | _ -> "Correct the rejected checker input and try again."
 
@@ -408,7 +410,7 @@ let task_may_leave_unhandled kind identity =
   | Types.Task ->
       String.equal hex Concurrency_contract.async_effect_hash
       || String.equal hex Channel_contract.channel_effect_hash
-  | Types.Driver -> false
+  | Types.Driver | Types.Explorer -> false
 
 (** [task_outward_label identity] is the label an admitted effect a task leaves unhandled carries
     outside the task: the scheduler's Async stays itself (the spawn or scope call is an Async
@@ -3589,6 +3591,7 @@ let checker_codes : (string * string) list =
     ("E0836", "capability type stored in a nominal declaration or operation signature");
     ("E0837", "effect performed in a task that no handler inside the task handles");
     ("E0838", "effect performed in an inference model that no handler inside the model handles");
+    ("E0839", "effect performed in a traced exploration that its world does not handle");
     ("W0801", "redundant match clause");
     ( "W0802",
       "handler around a task or an inference model whose operations of the handled effect go to \

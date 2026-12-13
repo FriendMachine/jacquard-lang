@@ -348,6 +348,86 @@ val with_fresh_exploration : ctx -> (unit -> 'a) -> 'a * (int * bool) option
     [(executions, complete)] it recorded, or [None] when it explored nothing. The enclosing scope is
     restored, unchanged, even when [f] raises. *)
 
+(** {2 The model boundary (TRACE.2, docs/designs/observable-branches.md §4)} *)
+
+type boundary_call = {
+  bcall : int;  (** position in the execution, from 0 *)
+  boperation : Hash.t;
+  bname : string;
+  beffect : string;  (** the name of the operation's effect *)
+  barguments : Observation.value list;
+  bwithheld_response : bool;  (** the response is not to be recorded *)
+}
+(** One operation of the entry call that reached a handler of the model around it. *)
+
+type boundary_state = {
+  bcalls_rev : boundary_call list;  (** most recent first *)
+  bresponses : (int * Observation.value) list;
+      (** the value each answered call's continuation was invoked with *)
+  bpending : (Value.frame list * int) list;  (** unanswered calls, most recent first *)
+  banswered : (Value.frame list * int) list;
+  bdoubled : bool;  (** a call was answered twice in this execution *)
+  bterminal : Value.t option;  (** what the entry call returned, if it has *)
+  bcount : int;
+  boverflow : bool;  (** a call beyond the event limit was not recorded *)
+  bsize : int;
+      (** the weight ({!Observation.weight}) of what this execution has recorded so far; a driver
+          adds what it records itself *)
+  boversize : bool;
+      (** a field that would pass the size limit was not built: the marker [too-large] stands in *)
+}
+(** What one execution has done at the boundary so far. The record is immutable: a driver that
+    resumes one captured continuation once per outcome saves it at the capture and restores it
+    before each resumption, so sibling executions share only their common prefix. *)
+
+val sized_projection : ctx -> limit:int -> Value.t -> (Observation.value * int) option
+(** [sized_projection ctx ~limit value] is [value] projected to data with its weight, or [None],
+    with nothing built, when the weight passes [limit]. What is built is charged to the allocation
+    budget of the running invocation. *)
+
+val with_boundary :
+  ?hidden:(effect_:string -> name:string -> int option -> bool) ->
+  ?max_size:int ->
+  ctx ->
+  max_events:int ->
+  body:Value.t ->
+  (Value.t -> 'a) ->
+  'a
+(** [with_boundary ctx ~max_events ~body f] runs [f entry] while the boundary around [entry] is
+    recorded, restoring the enclosing boundary afterwards. [entry] is a thunk that calls the thunk
+    [body] and records what it returns. While it runs, an operation performed inside the entry call
+    that reaches a language handler installed around it is recorded once, with its arguments
+    projected to data, and its response is recorded when its continuation is invoked. An operation
+    the entry call handles itself, one a model's clause performs, and one that reaches the evaluator
+    root are not recorded. At most [max_events] calls are recorded per execution. A field is counted
+    before it is projected ({!Observation.size_within}): one that would take the execution's
+    recorded weight past [max_size] is not built, and every field built is charged to the allocation
+    budget. With no boundary installed the evaluator does none of this. *)
+
+val returning_machine_built : ctx -> Value.t -> Value.t
+(** [returning_machine_built ctx value] is [value], marked as the result the reviewed internal
+    builtin now running is about to return, so that it is not scanned again on return. The scan's
+    tables key containers by a shallow fingerprint, and a result of thousands of similar records
+    (one per explored execution) makes them quadratic. The caller asserts the result is a fresh tree
+    of constructors and tuples whose leaves are integers, text, or values this evaluator itself
+    produced in a run it has already guarded. Only a reviewed internal builtin's return honours the
+    mark, and only for this exact value: an unreviewed host callback cannot use it. *)
+
+val boundary_state : ctx -> boundary_state
+(** The current execution's record; empty when no boundary is installed. *)
+
+val set_boundary_state : ctx -> boundary_state -> unit
+(** Restore a record saved earlier in this boundary. *)
+
+val enclosing_boundary_states : ctx -> boundary_state list
+(** The states of the boundaries around the innermost one, nearest first: what the explorations this
+    one runs inside have recorded so far. Compare with [==]. *)
+
+val refuse_enclosing_changed_since : ctx -> boundary_state list -> unit
+(** Marks every enclosing boundary whose state is no longer the given one as having no single
+    reading ([bdoubled]): its exploration then refuses the execution. The list is an earlier result
+    of {!enclosing_boundary_states} under the same boundaries. *)
+
 val with_fresh_coverage : ctx -> (unit -> 'a) -> 'a * Hash.t list
 (** [with_fresh_coverage ctx f] runs [f] with isolated coverage, merges it into the enclosing set,
     restores the enclosing set even if [f] raises, and returns [f]'s result plus covered hashes. *)
@@ -436,9 +516,18 @@ type validated_capture =
   | VCOp of { op : Hash.t; name : string; args : Value.t list; kont : validated_captured_kont }
       (** A terminal value or root operation produced from a validated state. *)
 
+val enclosing_entry_running : ctx -> validated_captured_kont -> bool
+(** Whether a continuation captured at the root holds the entry call of a boundary around the
+    innermost one: resuming it more than once would run the rest of that call more than once. *)
+
 val validate_state_once : ctx -> state -> (validated_state, Runtime_err.t) result
 (** [validate_state_once ctx state] scans a complete initial state and snapshots its mutable runtime
     graph. Recovery markers and malformed runtime values are returned as errors. *)
+
+val validate_state_unsnapshotted : ctx -> state -> (validated_state, Runtime_err.t) result
+(** Validates like {!validate_state_once} and keeps no snapshot of the mutable graph: for a driver
+    that runs the state once and branches only by resuming captured continuations.
+    {!fresh_validated_state} restores nothing for such a state. *)
 
 val fresh_validated_state : ctx -> validated_state -> validated_state
 (** [fresh_validated_state ctx initial] restores the mutable graph captured by [validate_state_once]

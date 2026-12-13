@@ -61,14 +61,30 @@ type event =
           itself exhausts the budget (by forcing a large payload), the invocation ends with E0919
           after the event. *)
 
-val of_value : Value.t -> value
+val of_value : ?code:bool -> Value.t -> value
 (** [of_value v] projects a runtime value to its immutable data view, ticking computation fuel per
-    node. *)
+    node. With [~code:false] a quoted code value becomes the opaque marker [code], so nothing later
+    prints its form. *)
 
 val render : value -> string
 (** [render v] is the [Value.show] spelling of a data value, with opaque values as [<kind>]. It
     ticks computation fuel per node and per text and constructor-name byte; a quoted code value is
     charged one node plus the metered printing of its form. *)
+
+val node_bytes : int
+(** What one node of a projected value weighs in a size limit: 64, about what {!of_value} allocates
+    for it. *)
+
+val size_within : limit:int -> Value.t -> (int * int * int) option
+(** [size_within ~limit value] is the number of nodes [of_value ~code:false] would build for
+    [value], the bytes of the texts among them and the bytes of their constructor names, or [None]
+    as soon as their {!weight} passes [limit]. It builds nothing and visits at most
+    [limit / node_bytes + 1] nodes, so a caller can refuse a value before projecting it. A quoted
+    code value and any other opaque value count as one node. The rendering of what
+    [of_value ~code:false] builds is at most a small constant times the weight. *)
+
+val weight : int * int * int -> int
+(** [weight (nodes, text, names)] is [node_bytes * nodes + text + names]. *)
 
 val operation : event -> Hash.t
 (** [operation event] is the operation identity every event carries. *)

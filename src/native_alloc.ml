@@ -115,6 +115,8 @@ let sized =
     "code.un-form";
     "dist.sample-lw";
     "dist.sample-lw-weights-v1";
+    "explore.terminal";
+    "explore.traced-v0";
     "support";
     "text.concat";
     "text.join";

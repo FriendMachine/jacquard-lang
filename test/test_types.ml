@@ -1005,6 +1005,31 @@ let test_task_driver_kind () =
   bind start { (closed_row [ console ]) with tail = next };
   Alcotest.check refusal "binding a task tail onto a model tail keeps Driver" (Some "E0838")
     (code (fun () -> bind next (closed_row [ async ])));
+  (* E0839: the world of a traced exploration (Explorer) admits what a model admits, under its
+     own code; merged with a task it wins, merged with a model the model's code is kept *)
+  let explorer () = new_rvar ~task_row:Explorer 0 in
+  Alcotest.check refusal "a traced world refuses a user effect with E0839" (Some "E0839")
+    (code (fun () -> bind (explorer ()) (closed_row [ ha ])));
+  Alcotest.check refusal "and Async" (Some "E0839")
+    (code (fun () -> bind (explorer ()) (closed_row [ async ])));
+  Alcotest.check refusal "but admits a root-grantable effect and a twin" None
+    (code (fun () -> bind (explorer ()) (closed_row [ console; task_twin (registered "dist") ])));
+  List.iter
+    (fun (first, second) ->
+      let left = new_rvar ~task_row:first 0 and right = new_rvar ~task_row:second 0 in
+      unify_rows { empty_row with tail = left } { empty_row with tail = right };
+      Alcotest.check refusal "a task tail merged with a traced-world tail refuses under E0839"
+        (Some "E0839")
+        (code (fun () -> unify_rows { empty_row with tail = right } (closed_row [ async ]))))
+    [ (Task, Explorer); (Explorer, Task) ];
+  List.iter
+    (fun (first, second) ->
+      let left = new_rvar ~task_row:first 0 and right = new_rvar ~task_row:second 0 in
+      unify_rows { empty_row with tail = left } { empty_row with tail = right };
+      Alcotest.check refusal "a model tail merged with a traced-world tail keeps the model's code"
+        (Some "E0838")
+        (code (fun () -> unify_rows { empty_row with tail = right } (closed_row [ async ]))))
+    [ (Driver, Explorer); (Explorer, Driver) ];
   Alcotest.(check (option bool))
     "stricter_kind" (Some true)
     (Option.map (fun k -> k = Driver) (stricter_kind (Some Task) (Some Driver)));

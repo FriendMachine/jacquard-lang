@@ -707,3 +707,17 @@ explore.all 2
 scaffold.todo-outcomes 2
 scaffold.todo-property 2
 scaffold.todo-argument 2
+# --- 36-trace
+trace-choice 2
+trace-event 2
+run-end 2
+run-returned 2
+run-stopped 2
+run-failed 2
+run-excluded 2
+explored-run 2
+trace-hide 2
+hide-argument 2
+hide-response 2
+explore.traced-up-to 2
+explore.traced 2

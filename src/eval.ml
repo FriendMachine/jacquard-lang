@@ -106,6 +106,47 @@ end
 module Runtime_value_seen = Hashtbl.Make (Runtime_value_key)
 module Physical_cache = Ephemeron.K1.Make (Runtime_value_key)
 
+(* TRACE.2 (docs/designs/observable-branches.md §4): what one execution did at the boundary
+   between an entry call and the model around it. The record is immutable, so a driver that resumes
+   one continuation once per outcome keeps a copy per branch and siblings share only their common
+   prefix. *)
+type boundary_call = {
+  bcall : int;  (** position in the execution, from 0 *)
+  boperation : Hash.t;
+  bname : string;
+  beffect : string;
+  barguments : Observation.value list;
+  bwithheld_response : bool;  (** the response is not to be recorded *)
+}
+
+type boundary_state = {
+  bcalls_rev : boundary_call list;
+  bresponses : (int * Observation.value) list;
+  bpending : (frame list * int) list;  (** unanswered calls, most recent first *)
+  banswered : (frame list * int) list;
+  bdoubled : bool;  (** a call was answered twice in one execution *)
+  bterminal : Value.t option;
+  bcount : int;
+  boverflow : bool;  (** a call beyond the event limit was not recorded *)
+  bsize : int;  (** the weight ({!Observation.weight}) of what the execution recorded so far *)
+  boversize : bool;  (** a field beyond the size limit was not recorded *)
+}
+
+type boundary = {
+  bmark : Kernel.expr;
+      (** the return clause of the handler the entry thunk installs around its call of the body,
+          compared physically. That handler has no operation clauses, and its frame is on a
+          continuation exactly while the entry call is running: an operation is the entry call's
+          when the frames between it and the handler that takes it include this one *)
+  mutable bstate : boundary_state;
+  bmax_events : int;
+  bmax_size : int;
+  bouter : boundary option;  (** the boundary that was active when this one was installed *)
+  bhidden : effect_:string -> name:string -> int option -> bool;
+      (** fields not to record: an argument position, or [None] for the response. A hidden field is
+          never projected; the record holds the marker [withheld] in its place *)
+}
+
 type mutable_graph_snapshot = {
   cells : (Value.t ref * Value.t) list;
   once_states : (Value.kont Once_state.t * bool) list;
@@ -239,6 +280,12 @@ type ctx = {
       (** TEST.9: top-level values whose computation saw an exploration complete no execution. A
           value is computed once in a run, so each later read counts again for its reader: otherwise
           only the first test to read it would answer for it *)
+  mutable boundary : boundary option;
+      (** TRACE.2: the model boundary being recorded, if any. With [None] no path below does any
+          extra work. *)
+  mutable machine_built_result : Value.t option;
+      (** TRACE.2: a result a reviewed internal builtin is about to return that it built only from
+          fresh data and values this evaluator produced; see {!returning_machine_built}. *)
   mutable explored : (int * bool) option;
       (** WARP.1/TEST.4: executions the prelude's [explore.*] combinators reported in this scope and
           whether every one completed; [None] when nothing explored. The test runner reads it per
@@ -339,6 +386,8 @@ let make_ctx store =
     track_coverage = true;
     empty_explorations = 0;
     empty_values = Hashtbl.create 8;
+    boundary = None;
+    machine_built_result = None;
     explored = None;
     capped_explorations = 0;
     coverage = Hashtbl.create 64;
@@ -815,6 +864,103 @@ let with_fresh_exploration ctx f =
   | exception exn ->
       ctx.explored <- outer;
       raise exn
+
+let empty_boundary_state =
+  {
+    bcalls_rev = [];
+    bresponses = [];
+    bpending = [];
+    banswered = [];
+    bdoubled = false;
+    bterminal = None;
+    bcount = 0;
+    boverflow = false;
+    bsize = 0;
+    boversize = false;
+  }
+
+let boundary_state ctx =
+  match ctx.boundary with Some boundary -> boundary.bstate | None -> empty_boundary_state
+
+let set_boundary_state ctx state =
+  match ctx.boundary with Some boundary -> boundary.bstate <- state | None -> ()
+
+let rec enclosing = function None -> [] | Some boundary -> boundary :: enclosing boundary.bouter
+
+let enclosing_boundary_states ctx =
+  match ctx.boundary with
+  | None -> []
+  | Some boundary -> List.map (fun outer -> outer.bstate) (enclosing boundary.bouter)
+
+let refuse_enclosing_changed_since ctx states =
+  match ctx.boundary with
+  | None -> ()
+  | Some boundary ->
+      List.iter2
+        (fun outer before ->
+          if outer.bstate != before then outer.bstate <- { outer.bstate with bdoubled = true })
+        (enclosing boundary.bouter) states
+
+(** [with_boundary ctx ~max_events ~body f] runs [f entry] while the boundary around [entry] is
+    recorded, and restores the enclosing boundary afterwards, also when [f] raises. [entry] is a
+    thunk that calls [body] and records the value it returns. *)
+let with_boundary ?(hidden = fun ~effect_:_ ~name:_ _ -> false) ?(max_size = max_int) ctx
+    ~max_events ~body f =
+  let outer = ctx.boundary in
+  let node it = Kernel.{ it; meta = Meta.empty } in
+  let mark = node (Kernel.App (node (Kernel.Var "note"), [ node (Kernel.Var "value") ])) in
+  let boundary =
+    {
+      bmark = mark;
+      bstate = empty_boundary_state;
+      bmax_events = max_events;
+      bmax_size = max_size;
+      bhidden = hidden;
+      bouter = outer;
+    }
+  in
+  (* a reviewed internal callback: an unreviewed one would have the whole continuation rescanned
+     on every execution. It hands back the very value the guarded run gave it, so that value is
+     not scanned again either: a scan per execution of a value the executions share would cost
+     the tree's size times the value's, outside every budget. *)
+  let note =
+    VTrustedBuiltin
+      (Trusted_builtin.make "explore.terminal" (function
+        | [ value ] ->
+            boundary.bstate <- { boundary.bstate with bterminal = Some value };
+            ctx.machine_built_result <- Some value;
+            Ok value
+        | _ -> Error (Runtime_err.Type_error "explore.terminal takes one value")))
+  in
+  let env = Env.add "entry" (ref body) (Env.add "note" (ref note) Env.empty) in
+  let entry =
+    VClosure
+      {
+        scope = { empty_scope with env };
+        params = [];
+        body =
+          node
+            (Kernel.Handle
+               {
+                 body = node (Kernel.App (node (Kernel.Var "entry"), []));
+                 ret =
+                   { Kernel.rbinder = node (Kernel.PVar "value"); rbody = mark; rmeta = Meta.empty };
+                 ops = [];
+               });
+      }
+  in
+  ctx.boundary <- Some boundary;
+  Fun.protect ~finally:(fun () -> ctx.boundary <- outer) (fun () -> f entry)
+
+(** [returning_machine_built ctx value] is [value], marked as the result the reviewed internal
+    builtin now running is about to return. Such a result is not scanned again on return: the caller
+    asserts it is a fresh tree of constructors and tuples whose leaves are integers, text, or values
+    this evaluator itself produced in a run it has already guarded. Only a reviewed internal
+    builtin's return honours the mark, and only for this exact value; any other native return clears
+    it. *)
+let returning_machine_built ctx value =
+  ctx.machine_built_result <- Some value;
+  value
 
 (* Internal control flow only; never escapes this module. *)
 exception Rt of Runtime_err.t
@@ -1710,6 +1856,7 @@ let charge_native_result ctx ~nested result =
     | Error _ -> result
 
 let invoke_untrusted_native ?(alloc = Native_alloc.New_nodes) ?observed ctx fn native args kont =
+  ctx.machine_built_result <- None;
   (* a root observer or an earlier native may have exhausted the invocation since this step was
      charged: no native or root handler runs after exhaustion *)
   if Fuel_meter.exhausted () then exhaust ctx;
@@ -1726,6 +1873,8 @@ let invoke_untrusted_native ?(alloc = Native_alloc.New_nodes) ?observed ctx fn n
      exhaustion, cannot turn that into another failure, not even one found by revalidating what
      it mutated *)
   note_returned_exhaustion ctx ~nested result;
+  (* a mark this native set is not honoured, and does not outlive the call *)
+  ctx.machine_built_result <- None;
   if Fuel_meter.exhausted () then exhaust ctx;
   (* nor replace allocation exhaustion or a reached ceiling with a failure found while revalidating *)
   Option.iter rt (held_error ctx);
@@ -1794,8 +1943,13 @@ let invoke_trusted_native ctx builtin args kont =
   charge_native ctx args;
   let nested = !Alloc_meter.nested_exhaustions in
   let result = invoke_trusted_builtin ctx builtin args in
+  let machine_built = ctx.machine_built_result in
+  ctx.machine_built_result <- None;
   match charge_native_result ctx ~nested result with
-  | Ok value -> checked_result_state ctx value kont
+  | Ok value -> (
+      match machine_built with
+      | Some built when built == value -> SApply (value, kont)
+      | Some _ | None -> checked_result_state ctx value kont)
   | Error error -> rt error
 
 let handler_covers (h : handler) op = List.exists (fun (o, _) -> Hash.equal o op) h.hops
@@ -1812,6 +1966,102 @@ let op_mode ctx op =
 (* a scope is [dist.named]'s own when its definition group is exactly that member (EXP.2) *)
 let named_scope named (scope : Value.scope) =
   Array.length scope.group = 1 && Hash.equal scope.group.(0) named
+
+(* TRACE.2: an operation of the entry call reached a handler at or outside the boundary. Its
+   arguments are projected to data now; [captured] names the call when its continuation is invoked. *)
+let withheld_field = Observation.Opaque "withheld"
+let oversize_field = Observation.Opaque "too-large"
+
+(* TRACE.2: one field of the record. Its size is counted before it is projected: a field that
+   would take the execution past the boundary's size limit is not built (a marker stands in and the
+   execution is flagged), and a field that is built is charged to the allocation budget. *)
+let sized_projection ctx ~limit value =
+  match Observation.size_within ~limit value with
+  | None -> None
+  | Some size ->
+      (* the names are shared with the program's constructors: only nodes and texts are new *)
+      let nodes, bytes, _names = size in
+      charge_alloc_outside ctx (nodes + Alloc_meter.text_cells bytes);
+      Some (Observation.of_value ~code:false value, Observation.weight size)
+
+let boundary_field ctx boundary value =
+  let state = boundary.bstate in
+  if state.boversize then oversize_field
+  else
+    match sized_projection ctx ~limit:(boundary.bmax_size - state.bsize) value with
+    | None ->
+        boundary.bstate <- { state with boversize = true };
+        oversize_field
+    | Some (field, weight) ->
+        boundary.bstate <- { state with bsize = state.bsize + weight };
+        field
+
+let note_boundary_call ctx boundary ~captured operation ~name ~effect_ arguments =
+  let state = boundary.bstate in
+  if state.bcount >= boundary.bmax_events then boundary.bstate <- { state with boverflow = true }
+  else
+    let barguments =
+      List.mapi
+        (fun position argument ->
+          if boundary.bhidden ~effect_ ~name (Some position) then withheld_field
+          else boundary_field ctx boundary argument)
+        arguments
+    in
+    let state = boundary.bstate in
+    let call =
+      {
+        bcall = state.bcount;
+        boperation = operation;
+        bname = name;
+        beffect = effect_;
+        barguments;
+        bwithheld_response = boundary.bhidden ~effect_ ~name None;
+      }
+    in
+    boundary.bstate <-
+      {
+        state with
+        bcalls_rev = call :: state.bcalls_rev;
+        bpending = (captured, call.bcall) :: state.bpending;
+        bcount = state.bcount + 1;
+      }
+
+(* TRACE.2: a continuation is invoked with [value]. If it is a pending boundary call's, that is the
+   call's response; a second invocation in one execution has no single response. *)
+let note_boundary_resume ctx frames value =
+  let note boundary =
+    let state = boundary.bstate in
+    match List.assq_opt frames state.bpending with
+    | Some call ->
+        let response =
+          if
+            List.exists
+              (fun recorded -> recorded.bcall = call && recorded.bwithheld_response)
+              state.bcalls_rev
+          then withheld_field
+          else boundary_field ctx boundary value
+        in
+        let state = boundary.bstate in
+        boundary.bstate <-
+          {
+            state with
+            bpending = List.filter (fun (pending, _) -> pending != frames) state.bpending;
+            banswered = (frames, call) :: state.banswered;
+            bresponses = (call, response) :: state.bresponses;
+          }
+    | None ->
+        if List.mem_assq frames state.banswered then
+          boundary.bstate <- { state with bdoubled = true }
+  in
+  (* every active boundary: a call of an outer exploration may be answered while an exploration
+     nested in its world is running *)
+  let rec each = function
+    | None -> ()
+    | Some boundary ->
+        note boundary;
+        each boundary.bouter
+  in
+  each ctx.boundary
 
 (** Perform an operation: walk the continuation outward for the nearest matching handler (deep
     semantics; the captured resumption is inner frames + that handler frame); fall back to root
@@ -1856,6 +2106,19 @@ let perform_unchecked ?site ?caller ctx (op : Hash.t) ~name ~effect_ (args : Val
           | Kernel.Once -> VOnceResume (Once_state.create ~owner:ctx.task_run captured)
         in
         charge_alloc ctx 1;
+        (* each active boundary whose entry call is running here records the call: an outer
+           exploration's entry call can run inside an exploration nested in its world *)
+        (let rec each = function
+           | None -> ()
+           | Some boundary ->
+               if
+                 List.exists
+                   (function FHandle inner -> snd inner.hret == boundary.bmark | _ -> false)
+                   captured
+               then note_boundary_call ctx boundary ~captured op ~name ~effect_ args;
+               each boundary.bouter
+         in
+         each ctx.boundary);
         let env = Env.add resume (ref resume_value) env in
         SEval ({ h.hscope with env }, obody, outer)
     | f :: outer -> split (walked + 1) (f :: inner_rev) outer
@@ -1948,6 +2211,7 @@ let apply_unchecked ?site ?caller ctx (fn : Value.t) (args : Value.t list) (k : 
       match args with
       | [ v ] ->
           charge_frames frames;
+          note_boundary_resume ctx frames v;
           SApply (v, frames @ k)
       | _ -> rt_arity "a resumption takes exactly one argument, got %d" (List.length args))
   | VOnceResume once -> (
@@ -1956,6 +2220,7 @@ let apply_unchecked ?site ?caller ctx (fn : Value.t) (args : Value.t list) (k : 
           match Once_state.consume once with
           | Some frames ->
               charge_frames frames;
+              note_boundary_resume ctx frames v;
               SApply (v, frames @ k)
           | None -> rt Runtime_err.Once_resumed_twice)
       | _ -> rt_arity "a resumption takes exactly one argument, got %d" (List.length args))
@@ -2382,6 +2647,25 @@ type validated_captured_kont =
   | Validated_multi_kont of validated_kont
   | Validated_once_kont of ctx * Value.t
 
+let enclosing_entry_running ctx = function
+  | Validated_once_kont _ -> false
+  | Validated_multi_kont (Validated_kont (_, frames)) -> (
+      match ctx.boundary with
+      | None -> false
+      | Some boundary -> (
+          match enclosing boundary.bouter with
+          | [] -> false
+          | outers ->
+              (* the scan is work the program caused: charged, so a deep continuation cannot make
+                 every choice cost its depth for nothing *)
+              Fuel_meter.tick (List.length frames);
+              List.exists
+                (fun outer ->
+                  List.exists
+                    (function Value.FHandle inner -> snd inner.hret == outer.bmark | _ -> false)
+                    frames)
+                outers))
+
 type validated_capture =
   | VCValue of Value.t
   | VCOp of { op : Hash.t; name : string; args : Value.t list; kont : validated_captured_kont }
@@ -2398,6 +2682,14 @@ let validate_state_once ctx state =
         | SApply (value, kont) -> VTuple [ value; VResume kont ]
       in
       Ok (Validated_state (ctx, state, Some (snapshot_mutable_graph root)))
+  | Error error -> Error error
+
+(** [validate_state_unsnapshotted ctx state] validates like {!validate_state_once} and keeps no
+    snapshot of the mutable graph: for a driver that runs the state once and branches only by
+    resuming captured continuations, so never asks for {!fresh_validated_state}. *)
+let validate_state_unsnapshotted ctx state =
+  match validate_state ctx state with
+  | Ok () -> Ok (Validated_state (ctx, state, None))
   | Error error -> Error error
 
 (** Restore an initial validated state before one semantically independent execution. Immutable

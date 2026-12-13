@@ -1,0 +1,55 @@
+; TRACE.2: exploration that also records what each execution did at the boundary
+; between the entry call and the model around it. explore.traced(world, body)
+; explores world(entry), where entry calls body, and returns one explored-run per
+; execution: how it ended, what the world returned, its choices, and the operations of the entry call that
+; the model answered, in order, with the response each one got. A value is
+; recorded as text in its debug.inspect spelling; a secret, a function or another
+; value that is not data is recorded as a marker such as <secret>, never as its
+; contents. A field named by a trace-hide rule is recorded as <withheld>.
+; An exploration that stops at a limit is a runtime failure (E0905), as with
+; explore.all. A runtime failure inside one execution ends only that execution
+; (run-failed with its code).
+(deftype trace-choice ()
+  (con trace-choice
+    (field site (tref text))
+    (field occurrence (tref int))
+    (field index (tref int))
+    (field outcome (tref text))))
+
+; response: none while the call was never answered
+(deftype trace-event ()
+  (con trace-event
+    (field operation (tref text))
+    (field arguments (tapp (tref list) (tref text)))
+    (field response (tapp (tref option) (tref text)))))
+
+(deftype run-end ((tvar a))
+  (con run-returned (field value (tvar a)))
+  (con run-stopped)
+  (con run-failed (field code (tref text)))
+  (con run-excluded))
+
+; result: what the world itself returned, when it returned (a run that returned
+; or stopped); none for a failed or excluded run
+(deftype explored-run ((tvar a) (tvar b))
+  (con explored-run
+    (field ended (tapp (tref run-end) (tvar a)))
+    (field result (tapp (tref option) (tvar b)))
+    (field choices (tapp (tref list) (tref trace-choice)))
+    (field trace (tapp (tref list) (tref trace-event)))))
+
+; an operation is named as the trace names it, or qualified by its effect
+; (workspace.write-file)
+(deftype trace-hide ()
+  (con hide-argument (field operation (tref text)) (field position (tref int)))
+  (con hide-response (field operation (tref text))))
+
+(defterm ((binding explore.traced-v0 () (quote (builtin-marker explore.traced-v0)))))
+
+(defterm ((binding explore.traced-up-to ()
+  (lam ((pvar limit) (pvar hidden) (pvar world) (pvar body))
+    (app (var explore.traced-v0) (var limit) (var hidden) (var world) (var body))))))
+
+(defterm ((binding explore.traced ()
+  (lam ((pvar world) (pvar body))
+    (app (var explore.traced-up-to) (var explore.default-limit) (var nil) (var world) (var body))))))

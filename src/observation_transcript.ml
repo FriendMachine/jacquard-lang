@@ -81,20 +81,42 @@ let bounded policy bytes =
    different secrets or closures equal, so it is recorded as unsupported and never rendered *)
 (* data-v1: the Observation rendering, except that a constructor is qualified by its identity, so two
    constructors that share a display name never render alike; it draws on fuel like the projection *)
-let rec render_data value =
-  match value with
-  | Observation.Constructor { identity; name; arguments } -> (
-      Fuel_meter.tick (1 + String.length name);
-      let head = name ^ "#" ^ Hash.to_hex identity in
-      match arguments with
-      | [] -> head
-      | _ -> head ^ "(" ^ String.concat ", " (List.map render_data arguments) ^ ")")
-  | Observation.Tuple items ->
-      Fuel_meter.tick 1;
-      "(" ^ String.concat ", " (List.map render_data items) ^ ")"
-  | Observation.Int _ | Observation.Real _ | Observation.Text _ | Observation.Hash _
-  | Observation.Code _ | Observation.Opaque _ ->
-      Observation.render value
+let render_data value =
+  (* one buffer for the whole value: joining at every level would copy a long list once per
+     element *)
+  let buffer = Buffer.create 64 in
+  let add = Buffer.add_string buffer in
+  let rec go value =
+    match value with
+    | Observation.Constructor { identity; name; arguments } -> (
+        Fuel_meter.tick (1 + String.length name);
+        add name;
+        add "#";
+        add (Hash.to_hex identity);
+        match arguments with
+        | [] -> ()
+        | _ ->
+            add "(";
+            separated arguments;
+            add ")")
+    | Observation.Tuple items ->
+        Fuel_meter.tick 1;
+        add "(";
+        separated items;
+        add ")"
+    | Observation.Int _ | Observation.Real _ | Observation.Text _ | Observation.Hash _
+    | Observation.Code _ | Observation.Opaque _ ->
+        add (Observation.render value)
+  and separated = function
+    | [] -> ()
+    | [ last ] -> go last
+    | item :: rest ->
+        go item;
+        add ", ";
+        separated rest
+  in
+  go value;
+  Buffer.contents buffer
 
 let field_of_value policy value =
   match first_opaque value with

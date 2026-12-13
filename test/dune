@@ -251,6 +251,7 @@
   (glob_files_rec ../corpus/*.jac)
   (source_tree ../corpus/valid)
   (source_tree ../corpus/surface)
+  (source_tree ../demos/worlds/commit)
   ../corpus/governance/malformed-operation-names.tsv
   ../corpus/governance/unresolved-operations.tsv
   ../corpus/governance/verifier-cases-v0.tsv

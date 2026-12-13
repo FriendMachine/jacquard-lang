@@ -206,7 +206,9 @@ allow value old=<data-v1> new=<data-v1>
 Either may end with `when site=<text> occurrence=<n> outcome=<data-v1>`, which limits it to
 pairs in which at least one execution made that choice and every execution that made it took
 that outcome. `insert` removes that side's events of that
-operation before traces are compared. `value` accepts exactly that change of terminal value.
+operation before traces are compared, and only when the traces certainly differ (not when
+they agree, and not when a field that cannot be compared leaves them undecided): an exception
+accounts for a difference and never creates one. `value` accepts exactly that change of terminal value.
 A pair is `allowed` only when its exceptions account for every difference; a pair they
 account for in part is `differ`, with the kind of the first difference left over (value
 before events). The report lists every exception with the number of pairs

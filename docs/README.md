@@ -193,6 +193,11 @@ Read these together when reviewing the historical 0.1 candidate boundary:
 - `designs/model-dependencies.md`: DES.5 accepted design for MODEL.1: model
   documents with explicit assumptions, inputs and results, per-result
   dependency keys, and `jacquard model eval` with its result cache.
+- `designs/observable-branches.md`: DES.7 design contract for stateful
+  reviews: what is observed inside a branching world model, how one outside
+  condition is named for two versions, which executions are paired and each
+  pair's verdict. It implements nothing; `test/cli/observable-branches.t` pins
+  its fixtures against what ships.
 - `designs/project-structure.md`: PKG.0 design for local projects (task
   217): the `project.jqd` manifest, a no-rewrite namespace contract,
   consumer-relative visibility for names and identities, composed units,

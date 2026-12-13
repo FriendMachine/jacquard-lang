@@ -365,7 +365,9 @@ verdict beside the recorded one, and whether the case was reproduced.
   names again, builds the request for `select case=N`, and compares it with the
   report's request (with its `select` line set to the same case) line by line.
   Any difference is E1018, naming the line (`old`, `new`, `cases`, `policy`,
-  `wrap`, ...). An edited source, another policy, a dropped field and another
+  `wrap`, ...) from the rebuilt request. Building the request checks each
+  version and evaluates its domains, as §2 describes; no field and no case runs
+  before the requests match. An edited source, another policy, a dropped field and another
   toolchain are all refused this way. A missing model is refused as in `review
   run` (E1012).
 - **Budget and mode come from the report**, not from flags: replay has no
@@ -375,7 +377,8 @@ verdict beside the recorded one, and whether the case was reproduced.
   witness blocks byte for byte. An agreeing case has no recorded transcripts,
   so only its verdict and states are checked. A case the report lists as
   `unrun` has nothing to reproduce and is refused (E1018).
-- **Exit status**: 0 reproduced, 1 not reproduced, 3 refused. Replay needs
+- **Exit status**: 0 reproduced, 1 not reproduced, 3 refused (a file path that
+  does not exist is a usage error, 124, as for every command). Replay needs
   nothing but the files: it runs offline.
 
 ### 8.2 Export
@@ -388,13 +391,13 @@ Export replays case N and, when it is reproduced, writes the source of one
 hermetic Warp `Case` that calls the new version's entry (or adapter) with the
 case's arguments, inside the `--wrap` handler if there is one, and checks that
 the result matches the new version's recorded result as a pattern. Run it with
-`jacquard test NEW CASES FILE`. For a case of kind `decision` it passes on the
+`jacquard test NEW CASES FILE`. For a case whose results differ it passes on the
 new version and fails on the old one; an agreeing case passes on both and
 guards behaviour the change kept. It is cached like any Warp test, so an edit
 to anything it calls runs it again.
 
-The old version's result is written in a comment, exactly as the policy
-recorded it. Export refuses (E1019), and writes nothing, when:
+The old version's result is written in a comment, as the readable report shows
+it: only what the policy recorded, with constructor identities dropped. Export refuses (E1019), and writes nothing, when:
 
 - the case was not reproduced, or is `unrun`, `failed` or `inconclusive`, or
   fails in the new version: only a result that was observed is pinned;

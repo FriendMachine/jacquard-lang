@@ -142,8 +142,9 @@ val replay : options -> report:string -> case:int -> (replay, Diag.t list) resul
 (** [replay options ~report ~case] reruns one case of a saved report under both versions. The
     budget, sampling mode and case selection are taken from the report, not from [options]. It
     refuses (E1018) a malformed report, a case the report does not declare or did not run, and
-    files or names whose request differs from the report's in any line, naming that line; nothing
-    runs before the request matches. *)
+    files or names whose request differs from the report's in any line, naming that line from the
+    rebuilt request. Each version is checked and its domains are evaluated (under the report's fuel
+    allowance) to build that request; no field and no case runs before it matches. *)
 
 val render_replay : replay -> string
 (** The two executions, the verdict beside the recorded one, and whether the case was reproduced. *)

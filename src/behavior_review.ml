@@ -1190,7 +1190,10 @@ let field_values options (old_p : prepared) ~domains ~case_at runnable =
       Ok ((n, values) :: acc))
     runnable (Ok [])
 
-let run options =
+(* [before_cases], when given, receives the request these options make (with the case selection as
+   asked) once both versions are prepared and their domains evaluated, and before any sampling,
+   field or case runs; its refusal ends the review *)
+let run_guarded ?before_cases options =
   let* () =
     if options.max_cases < 1 then
       refuse ~code:"E1015" "--max-cases must be positive, got %d" options.max_cases
@@ -1253,6 +1256,11 @@ let run options =
   let sizes = List.map List.length old_p.domain_values in
   let mode =
     match options.sample with Some (count, seed) -> Sampled { count; seed } | None -> Exhaustive
+  in
+  let* () =
+    match before_cases with
+    | Some guard -> guard (request_bytes options ~old_p ~new_p ~kinds ~mode ~selected:options.only_case)
+    | None -> Ok ()
   in
   (* both versions run the old version's domain values: the new version's are refused above unless
      their data-v1 renderings are byte-equal, and domain values are pure data *)
@@ -1318,6 +1326,8 @@ let run options =
       options;
       selected;
     }
+
+let run options = run_guarded options
 
 (* --- the readable report --- *)
 
@@ -1530,7 +1540,7 @@ let read_report bytes =
           match
             number (String.sub header (String.length prefix) (String.length header - String.length prefix))
           with
-          | Some n when !pos + n < length && bytes.[!pos + n] = '\n' ->
+          | Some n when n < length - !pos && bytes.[!pos + n] = '\n' ->
               let payload = String.sub bytes !pos n in
               pos := !pos + n + 1;
               Some payload
@@ -1785,30 +1795,43 @@ let replay options ~report ~case =
     | Some settings -> Ok settings
     | None -> refuse ~code:"E1018" "the report's request has no readable budget and mode lines"
   in
-  let* review = run { options with fuel; max_cases; sample; only_case = Some case } in
-  (* every identity the report pinned must be the one these files give *)
-  let expected = String.split_on_char '\n' (request_for_case report.report_request case)
-  and actual = String.split_on_char '\n' review.request in
   let* () =
+    match sample with
+    | Some (count, _) when count > product_cap ->
+        refuse ~code:"E1018" "the report's request samples more than %d cases" product_cap
+    | _ -> Ok ()
+  in
+  (* every identity the report pinned must be the one these files give; the comparison happens
+     once the versions are prepared, before any field or case runs *)
+  let expected = String.split_on_char '\n' (request_for_case report.report_request case) in
+  let line_names =
+    [ "core"; "old"; "new"; "cases"; "domain"; "field"; "handle"; "wrap"; "policy"; "budget"; "select"; "mode" ]
+  in
+  let request_matches request =
+    let actual = String.split_on_char '\n' request in
+    (* the line is named from the request these files make, never from the report's bytes *)
+    let name line =
+      let word = match String.index_opt line ' ' with Some i -> String.sub line 0 i | None -> line in
+      if List.mem word line_names then Printf.sprintf "its `%s` line differs" word
+      else "it has a different number of lines"
+    in
     let rec first_difference = function
-      | e :: es, a :: as_ -> if e = a then first_difference (es, as_) else Some e
+      | e :: es, a :: as_ -> if e = a then first_difference (es, as_) else Some (name a)
       | [], [] -> None
-      | e :: _, [] -> Some e
-      | [], _ :: _ -> Some "an extra line"
+      | _ :: _, [] -> Some "it has more lines"
+      | [], a :: _ -> Some (name a)
     in
     match first_difference (expected, actual) with
     | None -> Ok ()
-    | Some differing ->
-        let what =
-          match String.index_opt differing ' ' with
-          | Some i -> String.sub differing 0 i
-          | None -> differing
-        in
+    | Some what ->
         refuse ~code:"E1018"
-          "these files and options do not make the report's request: its `%s` line differs (the \
-           request pins each source, the entry, domains, fields, handlers, wrap, policy and \
-           toolchain by identity)"
+          "these files and options do not make the report's request: %s (the request pins each \
+           source, the entry, domains, fields, handlers, wrap, policy and toolchain by identity)"
           what
+  in
+  let* review =
+    run_guarded ~before_cases:request_matches
+      { options with fuel; max_cases; sample; only_case = Some case }
   in
   let verdict =
     match review.verdicts.(case) with

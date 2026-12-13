@@ -64,9 +64,10 @@ reproduced when both observed runs equal the report's bytes.
     verdict: agree (the report says agree)
   Reproduced: both versions ran as the report records.
 
-Replay refuses, before anything runs, a case the report does not have, and
-files that do not make the report's request: a changed version, a changed
-policy, a dropped field. The refusal names the request line.
+Replay refuses a case the report does not have, and files that do not make the
+report's request: a changed version, a changed policy, a dropped field. The
+refusal names the request line, and comes before any field or case runs: a
+cases file whose field never returns is refused for its identity, not run.
 
   $ review replay report.txt --case 16 2>&1 | sed -n 2p
     Cause: the report declares 16 cases; there is no case 16
@@ -85,22 +86,41 @@ policy, a dropped field. The refusal names the request line.
   exit=3
   $ cause field.out
     Cause: these files and options do not make the report's request: its `old` line differs (the request pins each source, the entry, domains, fields, handlers, wrap, policy and toolchain by identity)
+  $ sed 's/^count-up(job, a) = .*/spin(n) = spin(int.add(n, 1))\ncount-up(job, a) = spin(0)/' cases.jac > spin-cases.jac
+  $ jacquard review replay report.txt --case 3 --old old.jac --new new.jac --cases spin-cases.jac --entry assign --domain priorities --domain availabilities --field count-up > spin.out 2>&1; echo "exit=$?"
+  exit=3
+  $ cause spin.out
+    Cause: these files and options do not make the report's request: its `old` line differs (the request pins each source, the entry, domains, fields, handlers, wrap, policy and toolchain by identity)
   $ jacquard review replay report.txt --case 3 --old old.jac --new missing.jac --cases cases.jac --entry assign --domain priorities --domain availabilities > missing.out 2>&1; echo "exit=$?"
   exit=124
 
-A report is read strictly: a changed count, a cut witness and trailing bytes
-are refused, and no report bytes are echoed.
+A report is read strictly: a changed count, a report cut inside a witness, a
+block length no file could hold and trailing bytes are refused. No report bytes
+are echoed: a request line renamed in the report is not named in the refusal.
 
   $ sed 's/^counts cases=16 agree=10/counts cases=16 agree=9/' report.txt > counts.txt
   $ review replay counts.txt --case 3 > counts.out 2>&1; echo "exit=$?"
   exit=3
   $ cause counts.out
     Cause: the report is not behavior-review-report format 1: the counts line
-  $ head -c 900 report.txt > cut.txt
+  $ head -c $(( $(grep -b '^new bytes=' report.txt | head -1 | cut -d: -f1) + 30 )) report.txt > cut.txt
   $ review replay cut.txt --case 3 > cut.out 2>&1; echo "exit=$?"
   exit=3
   $ cause cut.out
+    Cause: the report is not behavior-review-report format 1: a witness's new run
+  $ printf 'jacquard-behavior-review-report format=1\nrequest bytes=4611686018427387903\nx\n' > huge.txt
+  $ review replay huge.txt --case 3 > huge.out 2>&1; echo "exit=$?"
+  exit=3
+  $ cause huge.out
     Cause: the report is not behavior-review-report format 1: the request block
+  $ sed 's/^policy /POLICY /' report.txt > renamed.txt
+  $ review replay renamed.txt --case 3 > renamed.out 2>&1; echo "exit=$?"
+  exit=3
+  $ grep -c POLICY renamed.out
+  0
+  [1]
+  $ cause renamed.out
+    Cause: these files and options do not make the report's request: its `policy` line differs (the request pins each source, the entry, domains, fields, handlers, wrap, policy and toolchain by identity)
   $ { cat report.txt; echo extra; } > trailing.txt
   $ review replay trailing.txt --case 3 > trailing.out 2>&1; echo "exit=$?"
   exit=3
@@ -183,6 +203,16 @@ reaches an export or its comment.
   $ test -e hidden.jac; echo "written=$?"
   written=1
 
+A result the field limit cut is inconclusive in the review, and is not exported either.
+
+  $ printf 'jacquard-observation-policy format=1\nresult=compare field-bytes=4 interface=none\nunlisted=record arguments=all result=ignore output=compare\noperations=0\n' > short.policy
+  $ review run --policy short.policy -o short.txt > /dev/null; echo "exit=$?"
+  exit=1
+  $ review export short.txt --case 0 --policy short.policy -o short.jac > short.out 2>&1; echo "exit=$?"
+  exit=3
+  $ cause short.out
+    Cause: case 0 is inconclusive; nothing certain can be pinned
+
 Cases that differ only in observed operations, and reviews whose world is a
 root model, are not exported; a wrapped world is.
 
@@ -220,3 +250,14 @@ root model, are not exported; a wrapped world is.
     let returned = quiet(fn () -> route(2))
   $ jacquard test --no-cache notify-new.jac notify-cases.jac wrapped.jac | tail -1
   1 passed, 0 failed, 0 skipped, 0 refused
+
+The exported case calls the wrap, so an edit to the cases file runs it again.
+
+  $ jacquard test --cache-dir wcache notify-new.jac notify-cases.jac wrapped.jac | tail -1
+  cache: 0 hit, 1 ran
+  $ jacquard test --cache-dir wcache notify-new.jac notify-cases.jac wrapped.jac | tail -1
+  cache: 1 hit, 0 ran
+  $ sed 's/k(())/{ let unit = (); k(unit) }/' notify-cases.jac > notify-edited.jac
+  $ jacquard test --cache-dir wcache notify-new.jac notify-edited.jac wrapped.jac | tail -1
+  cache: 0 hit, 1 ran
+

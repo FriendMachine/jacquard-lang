@@ -112,9 +112,9 @@ type report
 (** A parsed [behavior-review-report] format 1. *)
 
 val read_report : string -> (report, Diag.t list) result
-(** [read_report bytes] accepts exactly the bytes {!serialize} writes: every line in order, canonical
-    numbers, case lines that add up to the counts, and nothing after the claims line. Anything else
-    is refused with E1018; no report bytes are copied into the diagnostic. *)
+(** [read_report bytes] accepts exactly the bytes {!serialize} writes: every line in order,
+    canonical numbers, case lines that add up to the counts, and nothing after the claims line.
+    Anything else is refused with E1018; no report bytes are copied into the diagnostic. *)
 
 val report_request_identity : report -> Hash.t
 (** The identity of the request the report embeds. *)
@@ -141,9 +141,9 @@ type replay
 val replay : options -> report:string -> case:int -> (replay, Diag.t list) result
 (** [replay options ~report ~case] reruns one case of a saved report under both versions. The
     budget, sampling mode and case selection are taken from the report, not from [options]. It
-    refuses (E1018) a malformed report, a case the report does not declare or did not run, and
-    files or names whose request differs from the report's in any line, naming that line from the
-    rebuilt request. Each version is checked and its domains are evaluated (under the report's fuel
+    refuses (E1018) a malformed report, a case the report does not declare or did not run, and files
+    or names whose request differs from the report's in any line, naming that line from the rebuilt
+    request. Each version is checked and its domains are evaluated (under the report's fuel
     allowance) to build that request; no field and no case runs before it matches. *)
 
 val render_replay : replay -> string
@@ -155,8 +155,8 @@ val replay_exit : replay -> int
 
 val export : replay -> (string, Diag.t list) result
 (** [export replay] is the source of a hermetic Warp [Case] pinning the replayed case to the new
-    version's result, with the old result in a comment as the policy recorded it. It refuses
-    (E1019) a case that was not reproduced, is unrun, failed or inconclusive, differs only in
-    observed operations, comes from a review with [--handle] models, or whose arguments or result
-    cannot be written as source. The text is checked with the new version and the cases file, and
-    each constructor in it must resolve to the identity the report recorded. *)
+    version's result, with the old result in a comment as the policy recorded it. It refuses (E1019)
+    a case that was not reproduced, is unrun, failed or inconclusive, differs only in observed
+    operations, comes from a review with [--handle] models, or whose arguments or result cannot be
+    written as source. The text is checked with the new version and the cases file, and each
+    constructor in it must resolve to the identity the report recorded. *)

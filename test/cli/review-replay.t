@@ -69,7 +69,9 @@ report's request: a changed version, a changed policy, a dropped field. The
 refusal names the request line, and comes before any field or case runs: a
 cases file whose field never returns is refused for its identity, not run.
 
-  $ review replay report.txt --case 16 2>&1 | sed -n 2p
+  $ review replay report.txt --case 16 > step1.out 2>&1; echo "exit=$?"
+  exit=3
+  $ sed -n 2p step1.out
     Cause: the report declares 16 cases; there is no case 16
   $ cause() { sed -n 2p "$1"; }
   $ sed 's/"only"/"sole"/' new.jac > edited.jac
@@ -175,9 +177,13 @@ result in a comment. It passes on the new version and fails on the old one.
 The exported case is cached like any test, keyed by what it calls: a second run
 is a hit, and an edit to the entry runs it again.
 
-  $ jacquard test --cache-dir cache new.jac cases.jac pinned.jac | tail -1
+  $ jacquard test --cache-dir cache new.jac cases.jac pinned.jac > step2.out 2>&1; echo "exit=$?"
+  exit=0
+  $ tail -1 step2.out
   cache: 1 hit, 0 ran
-  $ jacquard test --cache-dir cache edited.jac cases.jac pinned.jac | tail -1
+  $ jacquard test --cache-dir cache edited.jac cases.jac pinned.jac > step3.out 2>&1; echo "exit=$?"
+  exit=1
+  $ tail -1 step3.out
   cache: 0 hit, 1 ran
 
 An agreeing case exports as unchanged-behaviour coverage and passes on both.
@@ -186,9 +192,13 @@ An agreeing case exports as unchanged-behaviour coverage and passes on both.
   exit=0
   $ sed -n 3p kept.jac
   -- It pins the new version's result. The old version returns the same: this case guards behaviour the change kept.
-  $ jacquard test --no-cache new.jac cases.jac kept.jac | tail -1
+  $ jacquard test --no-cache new.jac cases.jac kept.jac > step4.out 2>&1; echo "exit=$?"
+  exit=0
+  $ tail -1 step4.out
   1 passed, 0 failed, 0 skipped, 0 refused
-  $ jacquard test --no-cache old.jac cases.jac kept.jac | tail -1
+  $ jacquard test --no-cache old.jac cases.jac kept.jac > step5.out 2>&1; echo "exit=$?"
+  exit=0
+  $ tail -1 step5.out
   1 passed, 0 failed, 0 skipped, 0 refused
 
 A report whose policy hides results has nothing to pin, so no hidden value
@@ -232,7 +242,9 @@ root model, are not exported; a wrapped world is.
   $ notify() { jacquard review "$@" --old notify-old.jac --new notify-new.jac --cases notify-cases.jac --entry route --domain sizes; }
   $ notify run --handle notify=ack -o effects.txt > /dev/null; echo "exit=$?"
   exit=1
-  $ notify replay effects.txt --case 0 --handle notify=ack | tail -1
+  $ notify replay effects.txt --case 0 --handle notify=ack > step6.out 2>&1; echo "exit=$?"
+  exit=0
+  $ tail -1 step6.out
   Reproduced: both versions ran as the report records, and both observed runs equal its witness byte for byte.
   $ notify export effects.txt --case 0 --handle notify=ack -o effect.jac > effect.out 2>&1; echo "exit=$?"
   exit=3
@@ -248,16 +260,25 @@ root model, are not exported; a wrapped world is.
   exit=0
   $ sed -n 7p wrapped.jac
     let returned = quiet(fn () -> route(2))
-  $ jacquard test --no-cache notify-new.jac notify-cases.jac wrapped.jac | tail -1
+  $ jacquard test --no-cache notify-new.jac notify-cases.jac wrapped.jac > step7.out 2>&1; echo "exit=$?"
+  exit=0
+  $ tail -1 step7.out
   1 passed, 0 failed, 0 skipped, 0 refused
 
 The exported case calls the wrap, so an edit to the cases file runs it again.
 
-  $ jacquard test --cache-dir wcache notify-new.jac notify-cases.jac wrapped.jac | tail -1
+  $ jacquard test --cache-dir wcache notify-new.jac notify-cases.jac wrapped.jac > step8.out 2>&1; echo "exit=$?"
+  exit=0
+  $ tail -1 step8.out
   cache: 0 hit, 1 ran
-  $ jacquard test --cache-dir wcache notify-new.jac notify-cases.jac wrapped.jac | tail -1
+  $ jacquard test --cache-dir wcache notify-new.jac notify-cases.jac wrapped.jac > step9.out 2>&1; echo "exit=$?"
+  exit=0
+  $ tail -1 step9.out
   cache: 1 hit, 0 ran
   $ sed 's/k(())/{ let unit = (); k(unit) }/' notify-cases.jac > notify-edited.jac
-  $ jacquard test --cache-dir wcache notify-new.jac notify-edited.jac wrapped.jac | tail -1
+  $ jacquard test --cache-dir wcache notify-new.jac notify-edited.jac wrapped.jac > step10.out 2>&1; echo "exit=$?"
+  exit=0
+  $ tail -1 step10.out
   cache: 0 hit, 1 ran
+
 

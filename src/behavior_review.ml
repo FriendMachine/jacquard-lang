@@ -30,11 +30,11 @@ let next_step = function
       "Pass --sample N with --seed S over Distribution domains, keep N within --max-cases, and \
        give positive --max-cases and --fuel."
   | "E1018" ->
-      "Pass the unchanged report with the same version files, cases file, policy and names it \
-       was made from, and a case the report ran."
+      "Pass the unchanged report with the same version files, cases file, policy and names it was \
+       made from, and a case the report ran."
   | "E1019" ->
-      "Export a case that replays, ran to a result in the new version, and whose result the \
-       policy compares in full; pin other cases by hand."
+      "Export a case that replays, ran to a result in the new version, and whose result the policy \
+       compares in full; pin other cases by hand."
   | code -> raise (Diag.Bug_invalid_diagnostic ("unknown behavior review code " ^ code))
 
 let diagnostic ~code cause =
@@ -1259,7 +1259,8 @@ let run_guarded ?before_cases options =
   in
   let* () =
     match before_cases with
-    | Some guard -> guard (request_bytes options ~old_p ~new_p ~kinds ~mode ~selected:options.only_case)
+    | Some guard ->
+        guard (request_bytes options ~old_p ~new_p ~kinds ~mode ~selected:options.only_case)
     | None -> Ok ()
   in
   (* both versions run the old version's domain values: the new version's are refused above unless
@@ -1500,7 +1501,9 @@ type report = {
 (* A strict reader of report format 1: exactly the lines {!serialize} writes, in its order, with
    canonical numbers and nothing after the claims line. No report bytes reach a diagnostic. *)
 let read_report bytes =
-  let malformed what = refuse ~code:"E1018" "the report is not behavior-review-report format 1: %s" what in
+  let malformed what =
+    refuse ~code:"E1018" "the report is not behavior-review-report format 1: %s" what
+  in
   let length = String.length bytes in
   let pos = ref 0 in
   let line () =
@@ -1538,7 +1541,9 @@ let read_report bytes =
         if not (String.starts_with ~prefix header) then None
         else
           match
-            number (String.sub header (String.length prefix) (String.length header - String.length prefix))
+            number
+              (String.sub header (String.length prefix)
+                 (String.length header - String.length prefix))
           with
           | Some n when n < length - !pos && bytes.[!pos + n] = '\n' ->
               let payload = String.sub bytes !pos n in
@@ -1549,9 +1554,7 @@ let read_report bytes =
   let states = [ "complete"; "incomplete"; "not-started" ] in
   let state_ok s =
     List.mem s states
-    || String.starts_with ~prefix:"failed:" s
-       && String.length s > 7
-       && not (String.contains s ' ')
+    || (String.starts_with ~prefix:"failed:" s && String.length s > 7 && not (String.contains s ' '))
   in
   let verdicts =
     [ "differ:decision"; "differ:effect"; "differ:failure"; "inconclusive"; "failed"; "unrun" ]
@@ -1561,11 +1564,14 @@ let read_report bytes =
     | Some "jacquard-behavior-review-report format=1" -> Ok ()
     | _ -> malformed "the header line is missing or names another format"
   in
-  let* request = match framed "request" with Some r -> Ok r | None -> malformed "the request block" in
+  let* request =
+    match framed "request" with Some r -> Ok r | None -> malformed "the request block"
+  in
   let* (_ : string) =
     match Option.map (String.split_on_char ' ') (line ()) with
     | Some [ "status"; status; "mode"; ("exhaustive" | "sampled") ]
-      when List.mem status [ "failed"; "sampled"; "exhaustive-incomplete"; "exhaustive-complete" ] ->
+      when List.mem status [ "failed"; "sampled"; "exhaustive-incomplete"; "exhaustive-complete" ]
+      ->
         Ok status
     | _ -> malformed "the status line"
   in
@@ -1608,7 +1614,8 @@ let read_report bytes =
   in
   let rec arguments index acc =
     match peek () with
-    | Some header when String.starts_with ~prefix:(Printf.sprintf "arg index=%d bytes=" index) header -> (
+    | Some header
+      when String.starts_with ~prefix:(Printf.sprintf "arg index=%d bytes=" index) header -> (
         match framed (Printf.sprintf "arg index=%d" index) with
         | Some data -> arguments (index + 1) (data :: acc)
         | None -> malformed "an argument block")
@@ -1666,14 +1673,17 @@ let read_report bytes =
               | Some i, Some v, Some o, Some n -> Some (i, i, v, o, n)
               | _ -> None)
           | [ "case"; i; t; v; o; n ] -> (
-              match (key_number "index" i, key_number "to" t, key "verdict" v, key "old" o, key "new" n) with
+              match
+                (key_number "index" i, key_number "to" t, key "verdict" v, key "old" o, key "new" n)
+              with
               | Some i, Some t, Some "unrun", Some o, Some n when t > i -> Some (i, t, "unrun", o, n)
               | _ -> None)
           | _ -> None
         in
         match entry with
         | Some ((first, last, verdict, o, n) as entry)
-          when first >= next && last < cases && List.mem verdict verdicts && state_ok o && state_ok n ->
+          when first >= next && last < cases && List.mem verdict verdicts && state_ok o
+               && state_ok n ->
             case_lines (last + 1) (entry :: acc)
         | _ -> malformed "a case line")
     | _ -> Ok (List.rev acc)
@@ -1698,8 +1708,8 @@ let read_report bytes =
         case >= first && case <= last && String.starts_with ~prefix:"differ:" verdict)
       recorded
   in
-  if tally "differ:" <> d || tally "inconclusive" <> i || tally "failed" <> f || tally "unrun" <> u then
-    malformed "the case lines do not add up to the counts"
+  if tally "differ:" <> d || tally "inconclusive" <> i || tally "failed" <> f || tally "unrun" <> u
+  then malformed "the case lines do not add up to the counts"
   else if not (List.for_all (fun (case, _) -> differing case) witnesses) then
     malformed "a witness is not a differing case"
   else
@@ -1722,7 +1732,13 @@ let recorded_case report n =
       List.find_opt (fun (first, last, _, _, _) -> n >= first && n <= last) report.report_recorded
     with
     | Some (_, _, verdict, o, w) ->
-        Some { recorded_verdict = verdict; recorded_old = o; recorded_new = w; recorded_witness = witness }
+        Some
+          {
+            recorded_verdict = verdict;
+            recorded_old = o;
+            recorded_new = w;
+            recorded_witness = witness;
+          }
     | None ->
         Some
           {
@@ -1740,7 +1756,8 @@ let request_settings request =
   let value name word =
     let prefix = name ^ "=" in
     if String.starts_with ~prefix word then
-      int_of_string_opt (String.sub word (String.length prefix) (String.length word - String.length prefix))
+      int_of_string_opt
+        (String.sub word (String.length prefix) (String.length word - String.length prefix))
     else None
   in
   match
@@ -1762,7 +1779,8 @@ let request_settings request =
 let request_for_case request case =
   String.concat "\n"
     (List.map
-       (fun l -> if String.starts_with ~prefix:"select " l then Printf.sprintf "select case=%d" case else l)
+       (fun l ->
+         if String.starts_with ~prefix:"select " l then Printf.sprintf "select case=%d" case else l)
        (String.split_on_char '\n' request))
 
 type replay = {
@@ -1787,7 +1805,8 @@ let replay options ~report ~case =
   in
   let* () =
     if recorded.recorded_verdict = "unrun" then
-      refuse ~code:"E1018" "the report did not run case %d (it is unrun there), so there is nothing to reproduce" case
+      refuse ~code:"E1018"
+        "the report did not run case %d (it is unrun there), so there is nothing to reproduce" case
     else Ok ()
   in
   let* fuel, max_cases, sample =
@@ -1805,13 +1824,28 @@ let replay options ~report ~case =
      once the versions are prepared, before any field or case runs *)
   let expected = String.split_on_char '\n' (request_for_case report.report_request case) in
   let line_names =
-    [ "core"; "old"; "new"; "cases"; "domain"; "field"; "handle"; "wrap"; "policy"; "budget"; "select"; "mode" ]
+    [
+      "core";
+      "old";
+      "new";
+      "cases";
+      "domain";
+      "field";
+      "handle";
+      "wrap";
+      "policy";
+      "budget";
+      "select";
+      "mode";
+    ]
   in
   let request_matches request =
     let actual = String.split_on_char '\n' request in
     (* the line is named from the request these files make, never from the report's bytes *)
     let name line =
-      let word = match String.index_opt line ' ' with Some i -> String.sub line 0 i | None -> line in
+      let word =
+        match String.index_opt line ' ' with Some i -> String.sub line 0 i | None -> line
+      in
       if List.mem word line_names then Printf.sprintf "its `%s` line differs" word
       else "it has a different number of lines"
     in
@@ -1834,16 +1868,17 @@ let replay options ~report ~case =
       { options with fuel; max_cases; sample; only_case = Some case }
   in
   let verdict =
-    match review.verdicts.(case) with
-    | Differ k -> "differ:" ^ kind_name k
-    | v -> verdict_name v
+    match review.verdicts.(case) with Differ k -> "differ:" ^ kind_name k | v -> verdict_name v
   in
   let old_run = review.old_runs.(case) and new_run = review.new_runs.(case) in
   let reproduced =
     if verdict <> recorded.recorded_verdict then
-      Error (Printf.sprintf "the verdict is %s now and was %s in the report" verdict recorded.recorded_verdict)
+      Error
+        (Printf.sprintf "the verdict is %s now and was %s in the report" verdict
+           recorded.recorded_verdict)
     else if
-      state_name old_run.state <> recorded.recorded_old || state_name new_run.state <> recorded.recorded_new
+      state_name old_run.state <> recorded.recorded_old
+      || state_name new_run.state <> recorded.recorded_new
     then Error "a version's run ended in a different state than the report records"
     else
       match recorded.recorded_witness with
@@ -1875,7 +1910,8 @@ let render_replay r =
   line "Replay of case %d (%d of %d) from behavior review %s" case (case + 1) review.total
     (hex r.replay_report);
   line "  arguments: %s"
-    (String.concat ", " (List.mapi (fun k i -> display review.domains.(k).(i).data) (review.cases case)));
+    (String.concat ", "
+       (List.mapi (fun k i -> display review.domains.(k).(i).data) (review.cases case)));
   line "  old: %s" (describe_run review.old_runs.(case));
   line "  new: %s" (describe_run review.new_runs.(case));
   line "  verdict: %s (the report says %s)"
@@ -1893,7 +1929,11 @@ let render_replay r =
 let replay_exit r = match r.reproduced with Ok () -> 0 | Error _ -> 1
 
 (* a data-v1 value an exported Case can spell as an expression and as a pattern *)
-type datum = D_int of string | D_text of string | D_tuple of datum list | D_con of string * Hash.t * datum list
+type datum =
+  | D_int of string
+  | D_text of string
+  | D_tuple of datum list
+  | D_con of string * Hash.t * datum list
 
 (* [None] for anything else: a Real, a Hash, quoted code, an unexposed value, or malformed text *)
 let parse_datum data =
@@ -1930,7 +1970,8 @@ let parse_datum data =
       | c when c >= 'a' && c <= 'z' ->
           let rec stop j = if j < n && name_char data.[j] then stop (j + 1) else j in
           let j = stop i in
-          if j + 65 <= n && data.[j] = '#' && String.for_all is_hex (String.sub data (j + 1) 64) then
+          if j + 65 <= n && data.[j] = '#' && String.for_all is_hex (String.sub data (j + 1) 64)
+          then
             let name = String.sub data i (j - i) in
             let+ identity = Hash.of_hex (String.sub data (j + 1) 64) in
             let after = j + 65 in
@@ -1956,7 +1997,9 @@ let rec datum_source = function
   | D_con (name, _, []) -> Surface_name.render Surface_name.Con name
   | D_con (name, _, arguments) ->
       Surface_name.render Surface_name.Con name
-      ^ "(" ^ String.concat ", " (List.map datum_source arguments) ^ ")"
+      ^ "("
+      ^ String.concat ", " (List.map datum_source arguments)
+      ^ ")"
 
 let rec datum_constructors = function
   | D_int _ | D_text _ -> []
@@ -1966,9 +2009,9 @@ let rec datum_constructors = function
 
 (** [export replay] is the source of a hermetic Warp [Case] that pins the replayed case to the new
     version's result. It refuses (E1019) a case that did not replay, did not run to a result in the
-    new version, differs only in observed operations, or whose arguments or result cannot be
-    written as source; the text is checked with the new version and the cases file, and every
-    constructor in it must resolve to the recorded identity. *)
+    new version, differs only in observed operations, or whose arguments or result cannot be written
+    as source; the text is checked with the new version and the cases file, and every constructor in
+    it must resolve to the recorded identity. *)
 let export r =
   let review = r.replayed and case = r.replay_case in
   let options = review.options in
@@ -1984,10 +2027,11 @@ let export r =
     | Differ Failure_kind when review.new_runs.(case).state = Complete_run -> Ok ()
     | Differ Effect ->
         cannot
-          "case %d differs only in its observed operations; a Case that pins its result would \
-           pass on both versions"
+          "case %d differs only in its observed operations; a Case that pins its result would pass \
+           on both versions"
           case
-    | Differ Failure_kind -> cannot "case %d fails in the new version; a failure is not pinned as a regression" case
+    | Differ Failure_kind ->
+        cannot "case %d fails in the new version; a failure is not pinned as a regression" case
     | Inconclusive -> cannot "case %d is inconclusive; nothing certain can be pinned" case
     | Both_failed -> cannot "case %d fails in both versions" case
     | Unrun -> cannot "case %d did not run" case
@@ -2014,8 +2058,8 @@ let export r =
         | Some datum -> Ok datum
         | None ->
             cannot
-              "the new version's result holds a value that cannot be written as a pattern (a \
-               Real, a Hash, quoted code or an unexposed value)")
+              "the new version's result holds a value that cannot be written as a pattern (a Real, \
+               a Hash, quoted code or an unexposed value)")
     | None ->
         cannot
           "the policy does not record the new version's result in full (results are ignored, or \
@@ -2031,11 +2075,16 @@ let export r =
       (List.mapi (fun k i -> (k, i)) (review.cases case))
       (Ok [])
   in
-  let target = Surface_name.render Surface_name.Term (Option.value options.adapter ~default:options.entry) in
-  let call = Printf.sprintf "%s(%s)" target (String.concat ", " (List.map datum_source arguments)) in
+  let target =
+    Surface_name.render Surface_name.Term (Option.value options.adapter ~default:options.entry)
+  in
+  let call =
+    Printf.sprintf "%s(%s)" target (String.concat ", " (List.map datum_source arguments))
+  in
   let call =
     match options.wrap with
-    | Some wrap -> Printf.sprintf "%s(fn () -> %s)" (Surface_name.render Surface_name.Term wrap) call
+    | Some wrap ->
+        Printf.sprintf "%s(fn () -> %s)" (Surface_name.render Surface_name.Term wrap) call
     | None -> call
   in
   let name = Printf.sprintf "review-case%d" case in
@@ -2052,16 +2101,16 @@ let export r =
     String.concat "\n"
       [
         "-- Regression case exported by `jacquard review export`.";
-        Printf.sprintf "-- From case %d (%d of %d) of behavior review %s." case (case + 1) review.total
-          (hex r.replay_report);
+        Printf.sprintf "-- From case %d (%d of %d) of behavior review %s." case (case + 1)
+          review.total (hex r.replay_report);
         "-- It pins the new version's result. " ^ old_line;
         Printf.sprintf "-- Run: jacquard test %s %s <this file>" options.new_file options.cases_file;
         name ^ " : Test";
         Printf.sprintf "%s = Case(\"%s: review case %d\", fn () -> {" name options.entry case;
         "  let returned = " ^ call;
         Printf.sprintf
-          "  check.true(match returned { | %s -> True | _ -> False }, \"%s returned something else in \
-           review case %d\")"
+          "  check.true(match returned { | %s -> True | _ -> False }, \"%s returned something else \
+           in review case %d\")"
           (datum_source result) options.entry case;
         "})";
         "";
@@ -2079,7 +2128,8 @@ let export r =
     | Error diagnostics ->
         Error
           (diagnostic ~code:"E1019"
-             "the exported Case does not check with the new version and the cases file; diagnostics follow"
+             "the exported Case does not check with the new version and the cases file; \
+              diagnostics follow"
           :: diagnostics)
   in
   let interface = Frontend.Checked.interface checked.artifact in
@@ -2096,6 +2146,8 @@ let export r =
   in
   match stale with
   | Some (name, _) ->
-      cannot "the constructor `%s` in case %d does not name the recorded constructor in the new version"
-        (Surface_name.render Surface_name.Con name) case
+      cannot
+        "the constructor `%s` in case %d does not name the recorded constructor in the new version"
+        (Surface_name.render Surface_name.Con name)
+        case
   | None -> Ok text

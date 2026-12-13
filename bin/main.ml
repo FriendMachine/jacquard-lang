@@ -3934,7 +3934,7 @@ let with_review_options old_file new_file cases_file entry domains fields adapte
         Ok (sample, old_source, new_source, cases_source, policy)
       with
       | Error ds -> refused ds
-      | Ok (sample, old_source, new_source, cases_source, policy) -> (
+      | Ok (sample, old_source, new_source, cases_source, policy) ->
           let options =
             {
               Behavior_review.prelude_dir = prelude_dir_of prelude;
@@ -3957,7 +3957,7 @@ let with_review_options old_file new_file cases_file entry domains fields adapte
               only_case;
             }
           in
-          k options))
+          k options)
 
 let review_refused ds =
   List.iter print_diagnostic ds;
@@ -4004,8 +4004,8 @@ let review_replay_cmd report_path case old_file new_file cases_file entry domain
       print_string (Behavior_review.render_replay replay);
       Behavior_review.replay_exit replay)
 
-let review_export_cmd report_path case out old_file new_file cases_file entry domains fields
-    adapter handles wrap policy_path prelude =
+let review_export_cmd report_path case out old_file new_file cases_file entry domains fields adapter
+    handles wrap policy_path prelude =
   with_review_replay report_path case old_file new_file cases_file entry domains fields adapter
     handles wrap policy_path prelude (fun replay ->
       match Behavior_review.export replay with
@@ -4014,7 +4014,10 @@ let review_export_cmd report_path case out old_file new_file cases_file entry do
 
 let review_t =
   let saved_report =
-    Arg.(required & pos 0 (some file) None & info [] ~docv:"REPORT" ~doc:"A saved report (-o of review run).")
+    Arg.(
+      required
+      & pos 0 (some file) None
+      & info [] ~docv:"REPORT" ~doc:"A saved report (-o of review run).")
   and saved_case =
     Arg.(required & opt (some int) None & info [ "case" ] ~docv:"N" ~doc:"The case to rerun.")
   in
@@ -4025,8 +4028,8 @@ let review_t =
            "Rerun one case of a saved review report under both versions (REV.2). Pass the files \
             and names the report was made from: the request they make must equal the report's, \
             line for line, or the replay is refused (exit 3). The budget and sampling mode are \
-            read from the report. Exits 0 when both versions ran as the report records and 1 \
-            when they did not.")
+            read from the report. Exits 0 when both versions ran as the report records and 1 when \
+            they did not.")
       Term.(
         const (configure_diagnostics review_replay_cmd)
         $ diagnostic_format_arg $ saved_report $ saved_case
@@ -4068,10 +4071,10 @@ let review_t =
     Cmd.v
       (Cmd.info "export"
          ~doc:
-           "Write a hermetic Warp Case that pins one replayed case of a saved review report to \
-            the new version's result (REV.2), with the old result in a comment. Run it with \
-            `jacquard test NEW CASES FILE`. Unrun, failed and inconclusive cases, cases that \
-            differ only in observed operations, and reviews that use --handle are refused.")
+           "Write a hermetic Warp Case that pins one replayed case of a saved review report to the \
+            new version's result (REV.2), with the old result in a comment. Run it with `jacquard \
+            test NEW CASES FILE`. Unrun, failed and inconclusive cases, cases that differ only in \
+            observed operations, and reviews that use --handle are refused.")
       Term.(
         const (configure_diagnostics review_export_cmd)
         $ diagnostic_format_arg $ saved_report $ saved_case

@@ -703,3 +703,7 @@ explore.branch 1
 explore.default-limit 2
 explore.up-to 2
 explore.all 2
+# --- 35-scaffold
+scaffold.todo-outcomes 2
+scaffold.todo-property 2
+scaffold.todo-argument 2

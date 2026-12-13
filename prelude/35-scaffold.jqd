@@ -1,0 +1,16 @@
+; TEST.9: what `jacquard test --scaffold` leaves for its user to finish. Each marker is
+; an ordinary function with the placeholder's behaviour, so a generated scaffold loads
+; and runs as it is. The runner knows these identities: a test that refers to one while
+; it runs is reported as unfinished, and `jacquard test --strict` fails it. Replace a
+; marker with the real outcomes, property or argument; a plain [] or 0 or True written
+; by hand is never taken for one.
+
+; an operation's outcomes, not yet listed: no outcome, so every execution that
+; reaches the operation ends there
+(defterm ((binding scaffold.todo-outcomes () (lam () (var nil)))))
+
+; a property of one run, not yet stated: holds for every run
+(defterm ((binding scaffold.todo-property () (lam ((pwild)) (var true)))))
+
+; an argument the scaffold filled with a default, to be reviewed
+(defterm ((binding scaffold.todo-argument () (lam ((pvar value)) (var value)))))

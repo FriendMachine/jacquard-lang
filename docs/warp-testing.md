@@ -393,8 +393,8 @@ a test source to save next to it, then run with `jacquard test FILE.jac FILE-exp
   `<effect>-world(body)` forwarding handler and an
   `<effect>-runs(thunk)` helper over `explore.all`. An operation returning `Bool`, `()` or a
   non-opaque type FILE declares whose constructors take no fields answers with all its outcomes; any
-  other operation answers from a generated `<op>-outcomes() = []` marked TODO (an empty list
-  prunes, so the scaffold runs before you fill it in). Types and effects are read from what
+  other operation answers from a generated `<op>-outcomes() = scaffold.todo-outcomes()` marked
+  TODO (the marker is an empty list, which prunes, so the scaffold runs before you fill it in). Types and effects are read from what
   FILE installs, by identity, and declarations in raw `jqd { }` blocks count. A name means its
   last declaration, but an operation keeps the type it was declared against: when a later type
   takes that type's constructor names, the operation's outcomes become a TODO list. An effect
@@ -405,7 +405,8 @@ a test source to save next to it, then run with `jacquard test FILE.jac FILE-exp
   declaration;
 - for each top-level function whose checked effects are exactly one of those effects, a `Case` that
   explores it with placeholder arguments (`0`, `""`, `False`, `0.0`, `[]`, `()`, and `0` for a
-  type variable) and checks a property left as `True`, with TODO in its label. Replace the
+  type variable), each wrapped in `scaffold.todo-argument(...)`, and checks the property
+  `scaffold.todo-property`, which holds for every run, with TODO in its label. Replace the
   placeholders too: an argument such as `0` may divide by zero, or make the function return
   before it performs any operation (one execution explored). A function with
   other parameter types or several effects gets a TODO comment instead, as does one that
@@ -433,6 +434,44 @@ are taken from what the file installs, including raw `jqd { }` blocks and genera
 accessors (`type Explore = | Plan(all: Int)` generates the accessor `explore.all`); and a file that `jacquard test`
 could not load with its scaffold (a top-level expression, or two generated names that coincide, as
 for `valid?` beside `valid`). Evidence: `test/cli/test-scaffold.t`.
+
+### Unfinished scaffolds and `--strict`
+
+A generated scaffold passes as it stands, so a passing run alone does not show that anyone
+stated a property. The scaffold therefore marks what it leaves open with three prelude
+functions, each of which behaves as the placeholder it stands for:
+
+| marker | behaves as | replace with |
+|---|---|---|
+| `scaffold.todo-outcomes()` | `[]` | the operation's outcomes |
+| `scaffold.todo-property(run)` | `True` | the property every run must satisfy |
+| `scaffold.todo-argument(v)` | `v` | an argument you chose |
+
+A test whose definition still reaches a marker, through any chain of references, is
+**unfinished**. The runner finds this from the stored definitions and the markers' identities,
+not from labels, comments or TODO text, and not from what a run happened to execute: a marker
+on a path the test never takes counts, reformatting changes nothing, and a result read from
+the cache is judged the same way as a fresh one. A `[]`, `0`, `False` or `True` you write
+yourself is your value, never a placeholder.
+
+An ordinary run reports such a test as it ran and adds a note naming the markers left:
+
+```text
+PASS twice-explored/twice on every outcome (TODO: state the property) (1 check, 1 execution explored, complete)
+  note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy; `jacquard test --strict` fails this test
+```
+
+`jacquard test --strict` credits only finished work. It reports `UNFINISHED`, in place of
+`PASS` or `WARN`, a test that:
+
+- still reaches a scaffold marker;
+- made no checks;
+- ran an exploration that completed no execution (every path was pruned).
+
+A strict run that discovers no test at all prints `UNFINISHED no test was discovered`. The
+closing line counts unfinished tests, and any of these makes the run exit 1. A test that prunes
+some paths on purpose and still completes an execution passes. Strict mode does not judge
+whether a property you wrote is a good one. Evidence: `test/cli/test-strict.t`.
 
 ## 7. The cache, and what CI stops doing
 

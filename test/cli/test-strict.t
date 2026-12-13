@@ -1,0 +1,150 @@
+Strict verification does not credit an unfinished exploration scaffold (TEST.9).
+
+  $ export JACQUARD_PRELUDE=../../prelude
+  $ cat > coin.jac <<'EOF'
+  > multi effect Coin where {
+  >   flip : () -> Bool
+  >   count : () -> Int
+  > }
+  > twice(n) = if flip() then n else count()
+  > EOF
+
+The scaffold marks what it leaves open with three prelude functions: the outcomes of
+an operation whose result type cannot be listed, the property, and each default
+argument. It still runs as generated, and an ordinary run says what to replace.
+
+  $ jacquard test --scaffold coin.jac > coin-explore-test.jac; echo "exit:$?"
+  exit:0
+  $ grep -c "scaffold.todo-" coin-explore-test.jac
+  4
+  $ jacquard test --cache-dir cache coin.jac coin-explore-test.jac; echo "exit:$?"
+  PASS twice-explored/twice on every outcome (TODO: state the property) (1 check, 1 execution explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-outcomes with the operation's outcomes, scaffold.todo-property with the property every run must satisfy, scaffold.todo-argument with an argument you chose; `jacquard test --strict` fails this test
+  1 passed, 0 failed, 0 skipped, 0 refused
+  cache: 0 hit, 1 ran
+  exit:0
+
+`--strict` reports the same test UNFINISHED and exits 1. The verdict comes from the
+test's definition, so a cached result is not credited either.
+
+  $ jacquard test --strict --cache-dir cache coin.jac coin-explore-test.jac; echo "exit:$?"
+  UNFINISHED twice-explored/twice on every outcome (TODO: state the property): it still uses scaffold.todo-outcomes, scaffold.todo-property, scaffold.todo-argument [cached]
+  0 passed, 0 failed, 0 skipped, 0 refused, 1 unfinished
+  cache: 1 hit, 0 ran
+  exit:1
+
+Reformatting changes nothing: the markers are found by identity, not by text.
+
+  $ jacquard fmt coin-explore-test.jac > formatted-test.jac; echo "exit:$?"
+  exit:0
+  $ jacquard test --strict --no-cache coin.jac formatted-test.jac > formatted.out; echo "exit:$?"
+  exit:1
+  $ sed -n 1p formatted.out
+  UNFINISHED twice-explored/twice on every outcome (TODO: state the property): it still uses scaffold.todo-outcomes, scaffold.todo-property, scaffold.todo-argument
+
+One marker left is enough, even on a path the test never runs: here `count` is
+never performed, because the finished case only explores `flip() = True`.
+
+  $ cat > one-left.jac <<'EOF'
+  > count-outcomes() = scaffold.todo-outcomes()
+  > coin-world(body) = handle body() {
+  >   | return v -> v
+  >   | flip() resume k -> k(explore.branch("flip", [True]))
+  >   | count() resume k -> k(explore.branch("count", count-outcomes()))
+  > }
+  > twice-explored : Test
+  > twice-explored = Case("twice returns its argument when the coin is heads", fn () -> {
+  >   let runs = explore.all(fn () -> coin-world(fn () -> twice(4)))
+  >   check.true(list.all?(runs, fn (run) -> match run { | (value, _) -> eq(value, 4) }), "four")
+  > })
+  > EOF
+  $ jacquard test --no-cache coin.jac one-left.jac > one-left.out; echo "exit:$?"
+  exit:0
+  $ sed -n 1,2p one-left.out
+  PASS twice-explored/twice returns its argument when the coin is heads (1 check, 1 execution explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-outcomes with the operation's outcomes; `jacquard test --strict` fails this test
+  $ jacquard test --strict --no-cache coin.jac one-left.jac; echo "exit:$?"
+  UNFINISHED twice-explored/twice returns its argument when the coin is heads: it still uses scaffold.todo-outcomes
+  0 passed, 0 failed, 0 skipped, 0 refused, 1 unfinished
+  exit:1
+
+A finished test passes strictly. Its `0`, `False` and empty list are its author's
+values: only the markers are placeholders. The first case prunes on purpose (tails is
+ruled out) and still completes an execution.
+
+  $ cat > finished.jac <<'EOF'
+  > coin-world(heads-only, body) = handle body() {
+  >   | return v -> v
+  >   | flip() resume k -> k(explore.branch("flip", if heads-only then [True] else [False, True]))
+  >   | count() resume k -> k(explore.branch("count", [0, 1]))
+  > }
+  > pruned : Test
+  > pruned = Case("heads returns the argument", fn () -> {
+  >   let runs = explore.all(fn () -> coin-world(True, fn () -> twice(0)))
+  >   check.true(list.all?(runs, fn (run) -> match run { | (value, _) -> eq(value, 0) }), "zero")
+  > })
+  > small : Test
+  > small = Case("twice stays below two", fn () -> {
+  >   let runs = explore.all(fn () -> coin-world(False, fn () -> twice(0)))
+  >   check.true(list.all?(runs, fn (run) -> match run { | (value, _) -> lt(value, 2) }), "small")
+  > })
+  > EOF
+  $ jacquard test --strict --no-cache coin.jac finished.jac; echo "exit:$?"
+  PASS pruned/heads returns the argument (1 check, 1 execution explored, complete)
+  PASS small/twice stays below two (1 check, 3 executions explored, complete)
+  2 passed, 0 failed, 0 skipped, 0 refused, 0 unfinished
+  exit:0
+
+The replaced property does its job: a version with a bug fails it.
+
+  $ sed 's/then n else/then int.add(n, 7) else/' coin.jac > bug.jac
+  $ jacquard test --strict --no-cache bug.jac finished.jac > bug.out; echo "exit:$?"
+  exit:1
+  $ grep -c "^FAIL" bug.out
+  2
+
+An exploration that completes no execution, a test that makes no checks and a run
+that finds no test are not credited either. Without `--strict` the first two pass.
+
+  $ cat > empty.jac <<'EOF'
+  > coin-world(body) = handle body() {
+  >   | return v -> v
+  >   | flip() resume k -> k(explore.branch("flip", []))
+  >   | count() resume k -> k(explore.branch("count", []))
+  > }
+  > nothing-explored : Test
+  > nothing-explored = Case("every run is small", fn () -> {
+  >   let runs = explore.all(fn () -> coin-world(fn () -> twice(0)))
+  >   check.true(list.all?(runs, fn (run) -> match run { | (value, _) -> lt(value, 2) }), "small")
+  > })
+  > no-checks : Test
+  > no-checks = Case("looks only", fn () -> {
+  >   let ignored = twice
+  >   ()
+  > })
+  > EOF
+  $ jacquard test --no-cache coin.jac empty.jac; echo "exit:$?"
+  WARN no-checks/looks only: made no checks
+  PASS nothing-explored/every run is small (1 check, 0 executions explored, complete)
+  2 passed, 0 failed, 0 skipped, 0 refused
+  exit:0
+  $ jacquard test --strict --no-cache coin.jac empty.jac; echo "exit:$?"
+  UNFINISHED no-checks/looks only: it made no checks
+  UNFINISHED nothing-explored/every run is small: its exploration completed no execution
+  0 passed, 0 failed, 0 skipped, 0 refused, 2 unfinished
+  exit:1
+  $ cat > holder.jac <<'EOF'
+  > multi effect Coin where {
+  >   flip : () -> Bool
+  > }
+  > type Holder = | Holder(action: () ->{Coin} Bool)
+  > EOF
+  $ jacquard test --scaffold holder.jac > holder-explore-test.jac; echo "exit:$?"
+  exit:0
+  $ jacquard test --no-cache holder.jac holder-explore-test.jac; echo "exit:$?"
+  0 passed, 0 failed, 0 skipped, 0 refused
+  exit:0
+  $ jacquard test --strict --no-cache holder.jac holder-explore-test.jac; echo "exit:$?"
+  0 passed, 0 failed, 0 skipped, 0 refused, 0 unfinished
+  UNFINISHED no test was discovered
+  exit:1

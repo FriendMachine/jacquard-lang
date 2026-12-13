@@ -26,7 +26,17 @@ let derived kernel suffix =
    means (a FILE `Test` type, for example, hides its cases from discovery) *)
 let relied_on_types = [ "test" ]
 let relied_on_cons = [ "case"; "true"; "false" ]
-let relied_on_terms = [ "check.true"; "list.all?"; "explore.all"; "explore.branch" ]
+
+let relied_on_terms =
+  [
+    "check.true";
+    "list.all?";
+    "explore.all";
+    "explore.branch";
+    "scaffold.todo-outcomes";
+    "scaffold.todo-property";
+    "scaffold.todo-argument";
+  ]
 
 (* names FILE binds, as kernel names, by kind: type names, constructors, and the names a call
    resolves to a term (terms, operations, generated field accessors) *)
@@ -356,7 +366,7 @@ let generate ?(installed = no_names) ~model ~file ~(tops : Surface_ast.top list)
         line
           "-- TODO: list the outcomes of %s; an empty list prunes every execution that reaches it"
           op;
-        line "%s() = []" (derived op "outcomes");
+        line "%s() = scaffold.todo-outcomes()" (derived op "outcomes");
         line "")
       todo_outcomes;
     List.iter
@@ -422,7 +432,13 @@ let generate ?(installed = no_names) ~model ~file ~(tops : Surface_ast.top list)
                            case."
                           name signature
                       else begin
-                        let args = List.filter_map Fun.id args in
+                        (* each default is wrapped in a marker (TEST.9): the runner can tell a
+                           placeholder from an argument its user chose *)
+                        let args =
+                          List.map
+                            (Printf.sprintf "scaffold.todo-argument(%s)")
+                            (List.filter_map Fun.id args)
+                        in
                         let effect_kernel =
                           match effect_of eff with Some e -> e.ename | None -> assert false
                         in
@@ -434,9 +450,9 @@ let generate ?(installed = no_names) ~model ~file ~(tops : Surface_ast.top list)
                         line "  let %s = %s(fn () -> %s(%s))" (local "runs")
                           (derived effect_kernel "runs") (term name) (String.concat ", " args);
                         line
-                          "  check.true(list.all?(%s, fn (%s) -> True), \"TODO: replace True with \
-                           the property\")"
-                          (local "runs") (local "run");
+                          "  check.true(list.all?(%s, fn (%s) -> scaffold.todo-property(%s)), \
+                           \"TODO: replace scaffold.todo-property with the property\")"
+                          (local "runs") (local "run") (local "run");
                         line "})";
                         line ""
                       end

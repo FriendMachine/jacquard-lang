@@ -1156,6 +1156,9 @@ type totals = {
   mutable skipped : int;
   mutable refused : int;
   mutable incomplete : int;  (** tests that ran out of their fuel budget (RT.1) *)
+  mutable unfinished : int;
+      (** TEST.9: outcomes a strict run does not credit: an unresolved scaffold marker, no checks,
+          or an exploration without a completed execution *)
   mutable hits : int;
   mutable ran : int;
 }
@@ -1543,7 +1546,73 @@ let explored_detail = function
         (if executions = 1 then "" else "s")
         (if complete then "explored, complete" else "explored, capped")
 
-let render_outcome (t : totals) (o : outcome) : string list =
+(* --- TEST.9: unfinished scaffolds --- *)
+
+(** The scaffold markers of [prelude/35-scaffold.jqd], with what replaces each. *)
+let scaffold_markers =
+  [
+    ("scaffold.todo-outcomes", "the operation's outcomes");
+    ("scaffold.todo-property", "the property every run must satisfy");
+    ("scaffold.todo-argument", "an argument you chose");
+  ]
+
+(** [unresolved_markers store] is a function from a test's identity to the scaffold markers its
+    definition reaches through any chain of references, in the order of {!scaffold_markers}. The
+    walk is over stored declarations, so it does not depend on what a run executed, on labels or
+    comments, or on the result cache; it stops at the prelude's public names, none of which refers
+    to a marker. Answers are remembered across the tests of one run. *)
+let unresolved_markers (store : Store.t) : Hash.t -> string list =
+  let markers =
+    List.filter_map
+      (fun (name, _) ->
+        Option.map (fun h -> (h, name)) (Prelude_identity.pinned_identity name Resolve.KTerm))
+      scaffold_markers
+  in
+  let memo : (Hash.t, string list) Hashtbl.t = Hashtbl.create 256 in
+  let rec reach h =
+    match Hashtbl.find_opt memo h with
+    | Some found -> found
+    | None ->
+        (* declarations are content-addressed, so references between them cannot cycle; the
+           placeholder only guards a malformed store *)
+        Hashtbl.replace memo h [];
+        let found =
+          match List.find_opt (fun (m, _) -> Hash.equal m h) markers with
+          | Some (_, name) -> [ name ]
+          | None -> (
+              if Prelude_identity.is_pinned h then []
+              else
+                match Store.locate_internal store h with
+                | Ok located ->
+                    List.sort_uniq String.compare
+                      (List.concat_map reach (Store.decl_refs located.Store.decl))
+                | Error _ -> [])
+        in
+        Hashtbl.replace memo h found;
+        found
+  in
+  fun h ->
+    let found = reach h in
+    List.filter (fun name -> List.mem name found) (List.map fst scaffold_markers)
+
+(* why a strict run does not credit an outcome that would otherwise count as passed *)
+let strict_reasons ~markers (o : outcome) =
+  (match markers with
+    | [] -> []
+    | names -> [ Printf.sprintf "it still uses %s" (String.concat ", " names) ])
+  @ (match o.verdict with Some NoChecks -> [ "it made no checks" ] | _ -> [])
+  @ match o.explored with Some (0, _) -> [ "its exploration completed no execution" ] | _ -> []
+
+let marker_note markers =
+  Printf.sprintf "  note: unfinished scaffold: replace %s; `jacquard test --strict` fails this test"
+    (String.concat ", "
+       (List.map
+          (fun name ->
+            Printf.sprintf "%s with %s" name
+              (Option.value (List.assoc_opt name scaffold_markers) ~default:"your own code"))
+          markers))
+
+let render_plain (t : totals) (o : outcome) : string list =
   match (o.verdict, o.note) with
   | Some (Pass n), note ->
       t.passed <- t.passed + 1;
@@ -1598,6 +1667,18 @@ let render_outcome (t : totals) (o : outcome) : string list =
   | None, note ->
       t.skipped <- t.skipped + 1;
       [ Printf.sprintf "SKIP %s (%s)" o.display (Option.value note ~default:"skipped") ]
+
+let render_outcome ?(strict = false) ?(markers = []) (t : totals) (o : outcome) : string list =
+  match (o.verdict, strict_reasons ~markers o) with
+  | Some (Pass _ | NoChecks), (_ :: _ as reasons) when strict ->
+      t.unfinished <- t.unfinished + 1;
+      if o.cached then t.hits <- t.hits + 1 else t.ran <- t.ran + 1;
+      [
+        Printf.sprintf "UNFINISHED %s: %s%s" o.display (String.concat "; " reasons)
+          (if o.cached then " [cached]" else "");
+      ]
+  | Some (Pass _ | NoChecks), _ when markers <> [] -> render_plain t o @ [ marker_note markers ]
+  | _ -> render_plain t o
 
 (** [parse_rings path] reads a rings manifest when one ships with the prelude, for ring-grouped
     coverage rendering; absent or malformed manifests degrade to no grouping. *)

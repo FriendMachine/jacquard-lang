@@ -504,10 +504,12 @@ status do not change. Once the command line has been read, FILE is removed befor
 else happens, and it is written only when the suite reaches its summary: a missing report means
 the run did not get that far (a file that does not load, `--schedules 0`). A command line that
 cannot be read at all (an unknown flag, a test file that does not exist, a malformed number;
-exit 124) stops before that and leaves an earlier FILE untouched, so read the report only after
-checking the exit status, which the report's `exit` must equal. The path is checked first: one of the test files, a directory, a path
+exit 124) stops before that and leaves an earlier FILE untouched, and so does one that runs
+no test (`--help`, `--version`, which exit 0). So take a report as this run's only when the
+process's exit status equals the report's `exit`; `--report` with `--scaffold` is refused
+(E1020). The path is checked first: one of the test files, a directory, a path
 in a directory that does not exist, the cache directory, something that exists and is not a
-regular file, or a file that cannot be created is refused with E1020 before any test runs. The report adds no timings and no paths of its own, so with `--seed` it is the same on every
+regular file (a symbolic link counts, whatever it points to), or a file that cannot be created is refused with E1020 before any test runs. The report adds no timings and no paths of its own, so with `--seed` it is the same on every
 run; labels, notes and failure messages are copied as printed (a failure under `--schedules`
 quotes its replay command, which names the prelude directory it was given). It is UTF-8: a byte
 of a label or message that is not valid UTF-8 is written as U+FFFD.
@@ -553,7 +555,7 @@ One entry of `tests` per verdict the run prints, in the same order:
 | `failures` | for `fail`: `checks`, the failed checks' messages, and `error`, the runtime error or `null`, as printed. A case that fails under `--schedules` stops at the failing schedule: its `detail` says which, and its count covers the runs up to it |
 
 `totals` are the numbers of the closing line (`unfinished` counts only under `--strict`) and of
-the cache line (`cache_hits`, `ran`).
+the cache line (`cache_hits`, `ran`; without a cache every entry counts as `ran`).
 `capped_explorations` is the number of explorations that stopped at their limit during this
 suite, caught or not. `exit` is the process's exit status and follows from the rest: 1 for a
 failure, a capped exploration, or under `--strict` an unfinished entry or a run in which no

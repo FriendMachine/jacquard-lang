@@ -1870,8 +1870,22 @@ let test_cmd ?(strict = false) ?report files allows prelude cache_dir no_cache c
     match report with
     | None -> None
     | Some path -> (
+        (* a path that need not exist yet: its directory resolved, its last name kept *)
+        let normal p =
+          let rec strip p =
+            if String.length p > 1 && p.[String.length p - 1] = '/' then
+              strip (String.sub p 0 (String.length p - 1))
+            else p
+          in
+          let p = strip p in
+          let dir = Filename.dirname p in
+          Filename.concat
+            (try Unix.realpath dir with Unix.Unix_error _ | Sys_error _ -> dir)
+            (Filename.basename p)
+        in
         let same a b =
           a = b
+          || normal a = normal b
           || try Unix.realpath a = Unix.realpath b with Unix.Unix_error _ | Sys_error _ -> false
         in
         if List.exists (same path) files then
@@ -3259,7 +3273,13 @@ let scaffold_cmd files prelude =
 
 let test_or_scaffold scaffold strict report files allows prelude cache_dir no_cache coverage seed
     samples exhaustive budget schedules fuel alloc ceilings =
-  if scaffold then scaffold_cmd files prelude
+  if scaffold && report <> None then
+    print_diags
+      [
+        cli_diagnostic ~code:"E1020"
+          "--report belongs to a test run; --scaffold runs no test and writes no report";
+      ]
+  else if scaffold then scaffold_cmd files prelude
   else
     test_cmd ~strict ?report files allows prelude cache_dir no_cache coverage seed samples
       exhaustive budget schedules fuel alloc ceilings

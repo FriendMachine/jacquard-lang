@@ -515,6 +515,20 @@ first: a test file, a directory or a path in a missing directory is refused (E10
   exit:1
   $ sed -n 2p refuse-cache.out
     Cause: cache-here is the cache directory
+  $ jacquard test --report ./test-cache keep.jac > refuse-default.out 2>&1; echo "exit:$?"
+  exit:1
+  $ sed -n 2p refuse-default.out
+    Cause: ./test-cache is the cache directory
+  $ jacquard test --report other-cache --cache-dir ./other-cache/ keep.jac > refuse-spelled.out 2>&1; echo "exit:$?"
+  exit:1
+  $ sed -n 2p refuse-spelled.out
+    Cause: other-cache is the cache directory
+  $ ls -d test-cache other-cache 2>&1 | grep -c "No such file"
+  2
+  $ jacquard test --scaffold --report scaffold.json pay.jac > refuse-scaffold.out 2>&1; echo "exit:$?"
+  exit:1
+  $ sed -n 2p refuse-scaffold.out
+    Cause: --report belongs to a test run; --scaffold runs no test and writes no report
   $ ln -s nowhere dangling
   $ jacquard test --report dangling keep.jac > refuse-link.out 2>&1; echo "exit:$?"
   exit:1

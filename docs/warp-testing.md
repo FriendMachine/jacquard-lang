@@ -474,10 +474,18 @@ PASS twice-explored/twice on every outcome (TODO: state the property) (1 check, 
 `PASS` or `WARN`, a test that:
 
 - still reaches a scaffold marker;
-- made no checks;
-- ran an exploration that completed no execution (every path was pruned).
+- made no checks. For a `Prop` that means no case made a check, which includes a run of
+  zero cases (`--samples 0`); an ordinary run reports such a property `WARN`, as it does a
+  `Case`;
+- ran an exploration that completed no execution (every path was pruned). Each exploration
+  is judged on its own: one that completed nothing is not hidden by another in the same test
+  that completed something.
 
-A strict run that discovers no test at all prints `UNFINISHED no test was discovered`. The
+Markers are looked for per top-level test: the cases of one `Group` share its definition, so
+one marker anywhere in the group makes each of its cases unfinished.
+
+A strict run that discovers no test at all prints `UNFINISHED no test was discovered`, and
+one in which every test was skipped or refused prints `UNFINISHED no test ran`. The
 closing line counts unfinished tests, and any of these makes the run exit 1. A test that prunes
 some paths on purpose and still completes an execution passes. Strict mode does not judge
 whether a property you wrote is a good one. Evidence: `test/cli/test-strict.t`.
@@ -533,8 +541,11 @@ others or leaves them unreachable), and a choice over more than 2^16 values
 shrinks by trying `lo` first and then halving its distance from `lo`.
 Reporting explored executions advances it to `warp-v7`: a cached outcome now
 records how many executions its test explored, so a cache hit repeats the
-count. Existing `warp-v1` to `warp-v6` files remain harmless in the result
-store but cannot satisfy a `warp-v7` lookup.
+count. Strict verification advances it to `warp-v8`: a property none of whose
+cases made a check is now recorded as having made no checks (an earlier build
+cached it as a pass), and an outcome records how many of its explorations
+completed no execution. Existing `warp-v1` to `warp-v7` files remain harmless in
+the result store but cannot satisfy a `warp-v8` lookup.
 
 Coverage gets the same semantic treatment: the interpreter records which
 definition hashes were evaluated under test, and `jacquard test --coverage` reports

@@ -232,6 +232,8 @@ type ctx = {
       (** explorations that stopped at their limit during this whole run, counted even when the
           failure they raise is caught (a task's [failed] value); the test runner fails the test and
           the run on any increase *)
+  mutable empty_explorations : int;
+      (** TEST.9: explorations of this whole run that completed no execution *)
   mutable explored : (int * bool) option;
       (** WARP.1/TEST.4: executions the prelude's [explore.*] combinators reported in this scope and
           whether every one completed; [None] when nothing explored. The test runner reads it per
@@ -330,6 +332,7 @@ let make_ctx store =
     code_resolver = None;
     term_guard = None;
     track_coverage = true;
+    empty_explorations = 0;
     explored = None;
     capped_explorations = 0;
     coverage = Hashtbl.create 64;
@@ -779,6 +782,7 @@ let with_fresh_coverage ctx f =
     executions sum, and the scope is complete only while every report is. *)
 let note_exploration ctx ~executions ~complete =
   if not complete then ctx.capped_explorations <- ctx.capped_explorations + 1;
+  if complete && executions = 0 then ctx.empty_explorations <- ctx.empty_explorations + 1;
   ctx.explored <-
     Some
       (match ctx.explored with
@@ -787,6 +791,9 @@ let note_exploration ctx ~executions ~complete =
 
 (** [capped_explorations ctx] counts the explorations that stopped at their limit in this run. *)
 let capped_explorations ctx = ctx.capped_explorations
+
+(** [empty_explorations ctx] counts the explorations that completed no execution in this run. *)
+let empty_explorations ctx = ctx.empty_explorations
 
 (** [with_fresh_exploration ctx f] runs [f] in a fresh exploration scope and returns its reports
     alongside [f]'s result; the enclosing scope is restored (and receives nothing) even when [f]

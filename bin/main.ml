@@ -1786,14 +1786,19 @@ let run_suite ?(strict = false) ?fuel ?alloc ?(ceilings = (None, None, None)) ~s
               if bounded then Printf.printf ", %d incomplete" totals.Warp.incomplete;
               if strict then Printf.printf ", %d unfinished" totals.Warp.unfinished;
               print_newline ();
-              (* TEST.9: a strict run with nothing to run verified nothing *)
+              (* TEST.9: a strict run in which no test reached a verdict verified nothing; skipped
+                 and refused tests did not run *)
               let nothing_ran =
                 strict
-                && totals.Warp.passed + totals.Warp.failed + totals.Warp.skipped
-                   + totals.Warp.refused + totals.Warp.incomplete + totals.Warp.unfinished
+                && totals.Warp.passed + totals.Warp.failed + totals.Warp.incomplete
+                   + totals.Warp.unfinished
                    = 0
               in
-              if nothing_ran then print_endline "UNFINISHED no test was discovered";
+              if nothing_ran then
+                print_endline
+                  (if totals.Warp.skipped + totals.Warp.refused = 0 then
+                     "UNFINISHED no test was discovered"
+                   else "UNFINISHED no test ran: every test was skipped or refused");
               if cache_dir <> None then
                 Printf.printf "cache: %d hit, %d ran\n" totals.Warp.hits totals.Warp.ran;
               (if coverage then

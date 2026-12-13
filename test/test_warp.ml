@@ -136,10 +136,15 @@ let test_cache_entry_roundtrip () =
           (if i = 0 then Some "prop: 5 cases" else None),
           coverage,
           (* TEST.4: explored counts round-trip, with and without a note, complete or capped *)
-          match i with
+          (match i with
           | 0 -> Some (129, true)
           | 1 -> Some (5, false)
-          | _ -> None ))
+          | _ -> None),
+          (* TEST.9: the number of empty explorations round-trips, with and without a count *)
+          match i with
+          | 0 -> 2
+          | 2 -> 1
+          | _ -> 0 ))
       cases
   in
   let printed = Printer.print (Warp.entry_form ~key ~outcomes) in
@@ -151,8 +156,9 @@ let test_cache_entry_roundtrip () =
           Alcotest.(check string) "key" key k;
           Alcotest.(check int) "outcome count" (List.length outcomes) (List.length back);
           List.iter2
-            (fun (d, v, n, c, e) (d', v', n', c', e') ->
+            (fun (d, v, n, c, e, m) (d', v', n', c', e', m') ->
               Alcotest.(check bool) "explored" true (e = e');
+              Alcotest.(check int) "empty explorations" m m';
               Alcotest.(check string) "display" d d';
               Alcotest.(check bool) "verdict" true (v = v');
               Alcotest.(check bool) "note" true (n = n');
@@ -166,11 +172,12 @@ let test_cache_entry_roundtrip () =
    now refuse generators an earlier driver passed, and then to warp-v5, because unreleased builds
    could cache a false pass under warp-v4; uniform-int ranges wider than Int re-key it to warp-v6,
    because an earlier driver drew every value of such a range from one end (or outside it), so a
-   cached pass could be vacuous; and to warp-v7 when cached outcomes began recording explored
-   execution counts (TEST.4). Entries under every earlier epoch stay readable under their exact
+   cached pass could be vacuous; to warp-v7 when cached outcomes began recording explored
+   execution counts (TEST.4); and to warp-v8 because a property none of whose cases made a check
+   was cached as a pass, and outcomes now record explorations that completed nothing (TEST.9). Entries under every earlier epoch stay readable under their exact
    keys and are never reused. *)
 let test_cache_version_invalidates_pre_sc17_entries () =
-  Alcotest.(check string) "driver cache epoch" "warp-v7" Warp.version;
+  Alcotest.(check string) "driver cache epoch" "warp-v8" Warp.version;
   let member = Hash.of_string "sc17-nested-cancellation" in
   let current_key = Warp.cache_key_string (Warp.Hermetic ("display-only", member)) in
   List.iter
@@ -188,7 +195,7 @@ let test_cache_version_invalidates_pre_sc17_entries () =
             (Sys.readdir cache_dir);
           Unix.rmdir cache_dir)
         (fun () ->
-          let outcomes = [ ("old/result", Warp.Pass 1, None, [], None) ] in
+          let outcomes = [ ("old/result", Warp.Pass 1, None, [], None, 0) ] in
           Warp.cache_store ~cache_dir:(Some cache_dir) old_key outcomes;
           Alcotest.(check bool)
             (epoch ^ " entry remains readable under its exact old key")
@@ -198,7 +205,7 @@ let test_cache_version_invalidates_pre_sc17_entries () =
             (epoch ^ " entry is not reused by the corrected driver")
             true
             (Option.is_none (Warp.cache_lookup ~cache_dir:(Some cache_dir) current_key))))
-    [ "warp-v1"; "warp-v2"; "warp-v3"; "warp-v4"; "warp-v5" ]
+    [ "warp-v1"; "warp-v2"; "warp-v3"; "warp-v4"; "warp-v5"; "warp-v6"; "warp-v7" ]
 
 let test_cache_evidence () =
   test_cache_entry_roundtrip ();

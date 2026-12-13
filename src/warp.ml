@@ -31,7 +31,7 @@ let prelude_op ctx op name =
   | Some { Resolve.hash; _ } -> Hash.equal hash op
   | None -> false
 
-let version = "warp-v7"
+let version = "warp-v8"
 
 type verdict = Pass of int | Fail of { soft : string list; hard : string option } | NoChecks
 
@@ -43,6 +43,9 @@ type outcome = {
   cached : bool;
   explored : (int * bool) option;
       (** TEST.4: executions the case's [explore.*] calls reported, and whether all completed *)
+  empty : int;
+      (** TEST.9: how many of the case's explorations completed no execution; the sum in [explored]
+          would hide one of them behind another *)
 }
 
 type discovered =
@@ -557,8 +560,13 @@ let shrink ctx ~rng (thunk : Value.t) (failing : prop_run) : prop_run * int =
     shrunk greedily. *)
 let run_prop_sampling ctx ~seed ~samples (thunk : Value.t) : (verdict * string, string) result =
   let master = Infer_dist.Rng.make seed in
+  (* TEST.9: a property none of whose cases made a check has checked nothing *)
+  let checked = ref false in
   let rec cases i =
-    if i >= samples then Ok (Pass samples, Printf.sprintf "prop: %d cases, seed %d" samples seed)
+    if i >= samples then
+      Ok
+        ( (if !checked then Pass samples else NoChecks),
+          Printf.sprintf "prop: %d cases, seed %d" samples seed )
     else
       let rng = Infer_dist.Rng.split master in
       match drive_prop ctx ~rng ~forced:[] thunk with
@@ -575,7 +583,10 @@ let run_prop_sampling ctx ~seed ~samples (thunk : Value.t) : (verdict * string, 
                   (if List.length minimal.pr_log = 1 then "" else "s")
                   (String.concat ";" (List.map index_text minimal.pr_log)) )
           end
-          else cases (i + 1)
+          else begin
+            (match run.pr_verdict with Pass n when n > 0 -> checked := true | _ -> ());
+            cases (i + 1)
+          end
   in
   cases 0
 
@@ -591,6 +602,7 @@ let run_prop_sampling ctx ~seed ~samples thunk =
 
 let run_prop_exhaustive ctx ~budget (thunk : Value.t) : (verdict * string, Diag.t) result =
   let verified = ref 0 in
+  let checked = ref false in
   let branches = ref 0 in
   let last_site = ref "the property body" in
   let failure = ref None in
@@ -608,6 +620,7 @@ let run_prop_exhaustive ctx ~budget (thunk : Value.t) : (verdict * string, Diag.
       | Error e -> Error (Runtime_err.to_string e)
       | Ok (Eval.CValue _) ->
           incr verified;
+          if entries <> [] then checked := true;
           let es = List.rev entries in
           let soft = List.filter_map (fun (l, ok) -> if ok then None else Some l) es in
           if soft <> [] then failure := Some (Fail { soft; hard = None });
@@ -681,7 +694,7 @@ let run_prop_exhaustive ctx ~budget (thunk : Value.t) : (verdict * string, Diag.
       | Some v -> Ok (v, "prop: falsified exhaustively")
       | None ->
           Ok
-            ( Pass !verified,
+            ( (if !checked then Pass !verified else NoChecks),
               Printf.sprintf "verified exhaustively (%d case%s)" !verified
                 (if !verified = 1 then "" else "s") ))
 
@@ -965,12 +978,12 @@ let explored_form (executions, complete) =
   Form.form "explored" [ Form.Int executions; Form.Sym (if complete then "complete" else "capped") ]
 
 let entry_form ~key
-    ~(outcomes : (string * verdict * string option * Hash.t list * (int * bool) option) list) :
-    Form.t =
+    ~(outcomes : (string * verdict * string option * Hash.t list * (int * bool) option * int) list)
+    : Form.t =
   Form.form "test-cache-entry"
     (Form.F (Form.form "key" [ Form.Text key ])
     :: List.map
-         (fun (display, verdict, note, coverage, explored) ->
+         (fun (display, verdict, note, coverage, explored, empty) ->
            Form.F
              (Form.form "outcome"
                 ([
@@ -981,10 +994,10 @@ let entry_form ~key
                 @ (match note with
                   | Some n -> [ Form.F (Form.form "note" [ Form.Text n ]) ]
                   | None -> [])
-                @
-                match explored with
-                | Some report -> [ Form.F (explored_form report) ]
-                | None -> [])))
+                @ (match explored with
+                  | Some report -> [ Form.F (explored_form report) ]
+                  | None -> [])
+                @ if empty > 0 then [ Form.F (Form.form "empty" [ Form.Int empty ]) ] else [])))
          outcomes)
 
 let verdict_of_form (v : Form.t) : verdict option =
@@ -1002,7 +1015,8 @@ let verdict_of_form (v : Form.t) : verdict option =
   | _ -> None
 
 let entry_of_form (f : Form.t) :
-    (string * (string * verdict * string option * Hash.t list * (int * bool) option) list) option =
+    (string * (string * verdict * string option * Hash.t list * (int * bool) option * int) list)
+    option =
   match f with
   | {
    Form.head = "test-cache-entry";
@@ -1025,6 +1039,12 @@ let entry_of_form (f : Form.t) :
               | Form.F { Form.head = "note"; args = [ Form.Text n ]; _ } :: rest -> (Some n, rest)
               | rest -> (None, rest)
             in
+            let explored_rest, empty =
+              match List.rev explored_rest with
+              | Form.F { Form.head = "empty"; args = [ Form.Int n ]; _ } :: before ->
+                  (List.rev before, n)
+              | _ -> (explored_rest, 0)
+            in
             let explored =
               match explored_rest with
               | [
@@ -1046,7 +1066,8 @@ let entry_of_form (f : Form.t) :
                       verdict,
                       note,
                       List.filter_map (function Form.Hash h -> Some h | _ -> None) cov,
-                      explored ))
+                      explored,
+                      empty ))
                   (verdict_of_form v))
         | _ -> None
       in
@@ -1112,7 +1133,7 @@ let bounded_key key =
     key !ceiling_budgets
 
 let cache_lookup ~cache_dir key :
-    (string * verdict * string option * Hash.t list * (int * bool) option) list option =
+    (string * verdict * string option * Hash.t list * (int * bool) option * int) list option =
   let key = bounded_key key in
   match cache_dir with
   | None -> None
@@ -1187,6 +1208,8 @@ let rec run_value ctx ~test_run ~prop_mode ~schedule_plan ~suite_seed ~member ~s
   | Value.VCon { con; name = "same-under"; args = [ Value.VText label; variation ]; _ }
     when prelude_con ctx "same-under" con ->
       let display = display ^ "/" ^ label in
+      let empties_before = Eval.empty_explorations ctx in
+      let empty () = Eval.empty_explorations ctx - empties_before in
       let program, test_seed = relational_leaf_context ~suite_seed ~member ~label in
       let run () =
         match variation with
@@ -1218,11 +1241,14 @@ let rec run_value ctx ~test_run ~prop_mode ~schedule_plan ~suite_seed ~member ~s
             coverage;
             cached = false;
             explored = None;
+            empty = empty ();
           };
         ]
   | Value.VCon { con; name = "case"; args = [ Value.VText label; thunk ]; _ }
     when prelude_con ctx "case" con -> (
       let display = display ^ "/" ^ label in
+      let empties_before = Eval.empty_explorations ctx in
+      let empty () = Eval.empty_explorations ctx - empties_before in
       let schedule_path = schedule_path @ [ label ] in
       let caps_before = Eval.capped_explorations ctx in
       let run, explored =
@@ -1245,12 +1271,22 @@ let rec run_value ctx ~test_run ~prop_mode ~schedule_plan ~suite_seed ~member ~s
           Ok
             [
               attribute_caps ctx ~caps_before
-                { display; verdict = Some verdict; note; coverage; cached = false; explored };
+                {
+                  display;
+                  verdict = Some verdict;
+                  note;
+                  coverage;
+                  cached = false;
+                  explored;
+                  empty = empty ();
+                };
             ]
       | Error e -> Error (Printf.sprintf "%s: %s" display e))
   | Value.VCon { con; name = "prop"; args = [ Value.VText label; thunk ]; _ }
     when prelude_con ctx "prop" con -> (
       let display = display ^ "/" ^ label in
+      let empties_before = Eval.empty_explorations ctx in
+      let empty () = Eval.empty_explorations ctx - empties_before in
       match prop_mode with
       | Sampling { seed; samples } -> (
           let result, coverage =
@@ -1267,6 +1303,7 @@ let rec run_value ctx ~test_run ~prop_mode ~schedule_plan ~suite_seed ~member ~s
                     coverage;
                     cached = false;
                     explored = None;
+                    empty = empty ();
                   };
                 ]
           | Error e -> Error (Printf.sprintf "%s: %s" display e))
@@ -1285,6 +1322,7 @@ let rec run_value ctx ~test_run ~prop_mode ~schedule_plan ~suite_seed ~member ~s
                     coverage;
                     cached = false;
                     explored = None;
+                    empty = empty ();
                   };
                 ]
           | Error d ->
@@ -1299,6 +1337,7 @@ let rec run_value ctx ~test_run ~prop_mode ~schedule_plan ~suite_seed ~member ~s
                     coverage;
                     cached = false;
                     explored = None;
+                    empty = empty ();
                   };
                 ]))
   | Value.VCon { con; name = "group"; args = [ Value.VText label; tests ]; _ }
@@ -1330,13 +1369,23 @@ let rec run_value ctx ~test_run ~prop_mode ~schedule_plan ~suite_seed ~member ~s
     when prelude_con ctx "wcase" con -> (
       (* world lane: the caller already verified grants; never cached *)
       let display = display ^ "/" ^ label in
+      let empties_before = Eval.empty_explorations ctx in
+      let empty () = Eval.empty_explorations ctx - empties_before in
       let caps_before = Eval.capped_explorations ctx in
       match Eval.with_fresh_exploration ctx (fun () -> run_thunk ctx ~test_run thunk) with
       | Ok (verdict, coverage), explored ->
           Ok
             [
               attribute_caps ctx ~caps_before
-                { display; verdict = Some verdict; note = None; coverage; cached = false; explored };
+                {
+                  display;
+                  verdict = Some verdict;
+                  note = None;
+                  coverage;
+                  cached = false;
+                  explored;
+                  empty = empty ();
+                };
             ]
       | Error e, _ -> Error (Printf.sprintf "%s: %s" display e))
   | v -> Error (Printf.sprintf "not a test value: %s" (Value.display v))
@@ -1389,7 +1438,8 @@ let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~s
             match (schedule_plan, cached) with
             | Seeded_schedules _, Some stored
               when List.exists
-                     (fun (_, verdict, _, _, _) -> match verdict with Fail _ -> true | _ -> false)
+                     (fun (_, verdict, _, _, _, _) ->
+                       match verdict with Fail _ -> true | _ -> false)
                      stored ->
                 None
             | _, cached -> cached
@@ -1405,7 +1455,7 @@ let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~s
               in
               Ok
                 (List.map
-                   (fun (display, verdict, note, coverage, explored) ->
+                   (fun (display, verdict, note, coverage, explored, empty) ->
                      {
                        display = current_display display;
                        verdict = Some verdict;
@@ -1413,6 +1463,7 @@ let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~s
                        coverage;
                        cached = true;
                        explored;
+                       empty;
                      })
                    stored)
           | None -> (
@@ -1444,7 +1495,7 @@ let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~s
                     cache_store ~cache_dir key
                       (List.map
                          (fun o ->
-                           (o.display, Option.get o.verdict, o.note, o.coverage, o.explored))
+                           (o.display, Option.get o.verdict, o.note, o.coverage, o.explored, o.empty))
                          outcomes);
                   Ok outcomes)))
   | Relational (name, h) -> (
@@ -1466,7 +1517,7 @@ let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~s
                   in
                   Ok
                     (List.map
-                       (fun (display, verdict, note, coverage, explored) ->
+                       (fun (display, verdict, note, coverage, explored, empty) ->
                          {
                            display = current_display display;
                            verdict = Some verdict;
@@ -1474,6 +1525,7 @@ let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~s
                            coverage;
                            cached = true;
                            explored;
+                           empty;
                          })
                        stored)
               | None -> (
@@ -1497,7 +1549,8 @@ let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~s
                                  Option.get outcome.verdict,
                                  outcome.note,
                                  outcome.coverage,
-                                 outcome.explored ))
+                                 outcome.explored,
+                                 outcome.empty ))
                              outcomes);
                       Ok outcomes))))
   | World (name, h) ->
@@ -1517,6 +1570,7 @@ let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~s
           [
             {
               display = name;
+              empty = 0;
               verdict = None;
               note = Some (Printf.sprintf "refused: requires --allow %s" (String.concat "," names));
               coverage = [];
@@ -1601,7 +1655,11 @@ let strict_reasons ~markers (o : outcome) =
     | [] -> []
     | names -> [ Printf.sprintf "it still uses %s" (String.concat ", " names) ])
   @ (match o.verdict with Some NoChecks -> [ "it made no checks" ] | _ -> [])
-  @ match o.explored with Some (0, _) -> [ "its exploration completed no execution" ] | _ -> []
+  @
+  match (o.explored, o.empty) with
+  | Some (0, _), _ -> [ "its exploration completed no execution" ]
+  | _, n when n > 0 -> [ Printf.sprintf "%d of its explorations completed no execution" n ]
+  | _ -> []
 
 let marker_note markers =
   Printf.sprintf "  note: unfinished scaffold: replace %s; `jacquard test --strict` fails this test"

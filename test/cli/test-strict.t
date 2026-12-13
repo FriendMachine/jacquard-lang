@@ -212,3 +212,59 @@ A file with no function the scaffold can explore yields no test, and so no credi
   0 passed, 0 failed, 0 skipped, 0 refused, 0 unfinished
   UNFINISHED no test was discovered
   exit:1
+
+A property is held to the same rules: one none of whose cases makes a check has made
+no checks (an ordinary run now says so too), and so has one that ran no case. An
+exploration that completes nothing is counted on its own, so another exploration in
+the same test does not hide it.
+
+  $ cat > gaps.jac <<'EOF'
+  > unchecked = Prop("no check", fn () ->
+  >   prop.for(fn () -> sample(UniformInt(0, 3)), fn (x) -> ()))
+  > checked = Prop("small", fn () ->
+  >   prop.for(fn () -> sample(UniformInt(0, 3)), fn (x) -> check.true(lt(x, 4), "small")))
+  > hidden = Case("one empty exploration beside a full one", fn () -> {
+  >   let runs = explore.all(fn () -> explore.branch("s", []))
+  >   let other = explore.all(fn () -> 1)
+  >   check.true(list.all?(runs, fn (r) -> False), "vacuous")
+  > })
+  > EOF
+  $ jacquard test --seed 1 --cache-dir gaps-cache gaps.jac; echo "exit:$?"
+  PASS checked/small (prop: 100 cases, seed 1)
+  PASS hidden/one empty exploration beside a full one (1 check, 1 execution explored, complete)
+  WARN unchecked/no check: made no checks
+  3 passed, 0 failed, 0 skipped, 0 refused
+  cache: 0 hit, 3 ran
+  exit:0
+  $ jacquard test --strict --seed 1 --cache-dir gaps-cache gaps.jac; echo "exit:$?"
+  PASS checked/small (prop: 100 cases, seed 1) [cached]
+  UNFINISHED hidden/one empty exploration beside a full one: 1 of its explorations completed no execution [cached]
+  UNFINISHED unchecked/no check: it made no checks [cached]
+  1 passed, 0 failed, 0 skipped, 0 refused, 2 unfinished
+  cache: 3 hit, 0 ran
+  exit:1
+  $ jacquard test --strict --seed 1 --no-cache --exhaustive gaps.jac > exhaustive.out; echo "exit:$?"
+  exit:1
+  $ sed -n 1,3p exhaustive.out
+  PASS checked/small (verified exhaustively (4 cases))
+  UNFINISHED hidden/one empty exploration beside a full one: 1 of its explorations completed no execution
+  UNFINISHED unchecked/no check: it made no checks
+  $ jacquard test --strict --seed 1 --no-cache --samples 0 gaps.jac > nosamples.out; echo "exit:$?"
+  exit:1
+  $ grep -c "^UNFINISHED" nosamples.out
+  3
+
+A strict run in which every test is refused ran nothing.
+
+  $ cat > world.jac <<'EOF'
+  > printing : WorldTest
+  > printing = Wcase("prints a line", fn () -> {
+  >   println("hello")
+  >   check.true(True, "printed")
+  > })
+  > EOF
+  $ jacquard test --strict --no-cache world.jac; echo "exit:$?"
+  REFUSED printing: requires --allow console,fs,clock,net
+  0 passed, 0 failed, 0 skipped, 1 refused, 0 unfinished
+  UNFINISHED no test ran: every test was skipped or refused
+  exit:1

@@ -12,6 +12,8 @@ let summary = function
   | "E1013" -> "The two versions' review domains differ"
   | "E1014" -> "The observation policy cannot apply to both versions"
   | "E1015" -> "A behavior review's run options are invalid"
+  | "E1018" -> "A behavior review report cannot be replayed"
+  | "E1019" -> "A behavior review case cannot be exported"
   | code -> raise (Diag.Bug_invalid_diagnostic ("unknown behavior review code " ^ code))
 
 let next_step = function
@@ -27,6 +29,12 @@ let next_step = function
   | "E1015" ->
       "Pass --sample N with --seed S over Distribution domains, keep N within --max-cases, and \
        give positive --max-cases and --fuel."
+  | "E1018" ->
+      "Pass the unchanged report with the same version files, cases file, policy and names it was \
+       made from, and a case the report ran."
+  | "E1019" ->
+      "Export a case that replays, ran to a result in the new version, and whose result the policy \
+       compares in full; pin other cases by hand."
   | code -> raise (Diag.Bug_invalid_diagnostic ("unknown behavior review code " ^ code))
 
 let diagnostic ~code cause =
@@ -1182,7 +1190,10 @@ let field_values options (old_p : prepared) ~domains ~case_at runnable =
       Ok ((n, values) :: acc))
     runnable (Ok [])
 
-let run options =
+(* [before_cases], when given, receives the request these options make (with the case selection as
+   asked) once both versions are prepared and their domains evaluated, and before any sampling,
+   field or case runs; its refusal ends the review *)
+let run_guarded ?before_cases options =
   let* () =
     if options.max_cases < 1 then
       refuse ~code:"E1015" "--max-cases must be positive, got %d" options.max_cases
@@ -1245,6 +1256,12 @@ let run options =
   let sizes = List.map List.length old_p.domain_values in
   let mode =
     match options.sample with Some (count, seed) -> Sampled { count; seed } | None -> Exhaustive
+  in
+  let* () =
+    match before_cases with
+    | Some guard ->
+        guard (request_bytes options ~old_p ~new_p ~kinds ~mode ~selected:options.only_case)
+    | None -> Ok ()
   in
   (* both versions run the old version's domain values: the new version's are refused above unless
      their data-v1 renderings are byte-equal, and domain values are pure data *)
@@ -1310,6 +1327,8 @@ let run options =
       options;
       selected;
     }
+
+let run options = run_guarded options
 
 (* --- the readable report --- *)
 
@@ -1460,3 +1479,675 @@ let render review =
   line "This review covers only the declared cases. It does not show that the versions are";
   line "equivalent anywhere else.";
   Buffer.contents buf
+
+(* --- REV.2: reading a saved report, replay and export --- *)
+
+type recorded = {
+  recorded_verdict : string;  (** as on a [case] line, or ["agree"] *)
+  recorded_old : string;
+  recorded_new : string;
+  recorded_witness : (string list * string * string) option;
+      (** a group's witness: argument data, then the old and new one-run transcript bytes *)
+}
+
+type report = {
+  report_request : string;
+  report_cases : int;
+  report_recorded : (int * int * string * string * string) list;
+      (** [case] lines: first, last, verdict, old state, new state *)
+  report_witnesses : (int * (string list * string * string)) list;
+}
+
+(* A strict reader of report format 1: exactly the lines {!serialize} writes, in its order, with
+   canonical numbers and nothing after the claims line. No report bytes reach a diagnostic. *)
+let read_report bytes =
+  let malformed what =
+    refuse ~code:"E1018" "the report is not behavior-review-report format 1: %s" what
+  in
+  let length = String.length bytes in
+  let pos = ref 0 in
+  let line () =
+    match String.index_from_opt bytes !pos '\n' with
+    | None -> None
+    | Some stop ->
+        let text = String.sub bytes !pos (stop - !pos) in
+        pos := stop + 1;
+        Some text
+  in
+  let peek () =
+    let saved = !pos in
+    let l = line () in
+    pos := saved;
+    l
+  in
+  let number text =
+    match int_of_string_opt text with
+    | Some n when n >= 0 && string_of_int n = text -> Some n
+    | _ -> None
+  in
+  let key name word =
+    let prefix = name ^ "=" in
+    if String.starts_with ~prefix word then
+      Some (String.sub word (String.length prefix) (String.length word - String.length prefix))
+    else None
+  in
+  let key_number name word = Option.bind (key name word) number in
+  (* [<keyword> bytes=<n>], n bytes, a newline *)
+  let framed keyword =
+    match line () with
+    | None -> None
+    | Some header -> (
+        let prefix = keyword ^ " bytes=" in
+        if not (String.starts_with ~prefix header) then None
+        else
+          match
+            number
+              (String.sub header (String.length prefix)
+                 (String.length header - String.length prefix))
+          with
+          | Some n when n < length - !pos && bytes.[!pos + n] = '\n' ->
+              let payload = String.sub bytes !pos n in
+              pos := !pos + n + 1;
+              Some payload
+          | _ -> None)
+  in
+  let states = [ "complete"; "incomplete"; "not-started" ] in
+  let state_ok s =
+    List.mem s states
+    || (String.starts_with ~prefix:"failed:" s && String.length s > 7 && not (String.contains s ' '))
+  in
+  let verdicts =
+    [ "differ:decision"; "differ:effect"; "differ:failure"; "inconclusive"; "failed"; "unrun" ]
+  in
+  let* () =
+    match line () with
+    | Some "jacquard-behavior-review-report format=1" -> Ok ()
+    | _ -> malformed "the header line is missing or names another format"
+  in
+  let* request =
+    match framed "request" with Some r -> Ok r | None -> malformed "the request block"
+  in
+  let* (_ : string) =
+    match Option.map (String.split_on_char ' ') (line ()) with
+    | Some [ "status"; status; "mode"; ("exhaustive" | "sampled") ]
+      when List.mem status [ "failed"; "sampled"; "exhaustive-incomplete"; "exhaustive-complete" ]
+      ->
+        Ok status
+    | _ -> malformed "the status line"
+  in
+  let* cases, counted =
+    match Option.map (String.split_on_char ' ') (line ()) with
+    | Some [ "counts"; c; a; d; i; f; u ] -> (
+        match
+          ( key_number "cases" c,
+            key_number "agree" a,
+            key_number "differ" d,
+            key_number "inconclusive" i,
+            key_number "failed" f,
+            key_number "unrun" u )
+        with
+        | Some c, Some a, Some d, Some i, Some f, Some u when c = a + d + i + f + u ->
+            Ok (c, (d, i, f, u))
+        | _ -> malformed "the counts line")
+    | _ -> malformed "the counts line"
+  in
+  let rec atoms n =
+    if n = 0 then Ok ()
+    else
+      match peek () with
+      | Some header
+        when String.starts_with ~prefix:"atom field=" header
+             || String.starts_with ~prefix:"atom path=" header -> (
+          let keyword = String.sub header 0 (String.rindex header ' ') in
+          match framed keyword with Some _ -> atoms (n - 1) | None -> malformed "an atom block")
+      | _ -> malformed "an atom block"
+  in
+  let rec members n acc =
+    if n = 0 then Ok (List.rev acc)
+    else
+      match Option.map (String.split_on_char ' ') (line ()) with
+      | Some [ "member"; m ] -> (
+          match key_number "case" m with
+          | Some m -> members (n - 1) (m :: acc)
+          | None -> malformed "a member line")
+      | _ -> malformed "a member line"
+  in
+  let rec arguments index acc =
+    match peek () with
+    | Some header
+      when String.starts_with ~prefix:(Printf.sprintf "arg index=%d bytes=" index) header -> (
+        match framed (Printf.sprintf "arg index=%d" index) with
+        | Some data -> arguments (index + 1) (data :: acc)
+        | None -> malformed "an argument block")
+    | _ -> Ok (List.rev acc)
+  in
+  let rec groups index acc =
+    match peek () with
+    | Some header when String.starts_with ~prefix:"group " header -> (
+        ignore (line ());
+        let* first =
+          match String.split_on_char ' ' header with
+          | "group" :: i :: k :: c :: f :: condition
+            when key_number "index" i = Some index
+                 && List.mem (key "kind" k) [ Some "decision"; Some "effect"; Some "failure" ] -> (
+              match (key_number "cases" c, key_number "first" f, condition) with
+              | Some count, Some first, [ "condition=all" ] when count > 0 -> Ok first
+              | Some count, Some first, [ "ungrouped" ] when count > 0 ->
+                  let* listed = members count [] in
+                  if List.nth_opt listed 0 = Some first then Ok first
+                  else malformed "a group's members"
+              | Some count, Some first, [ condition ] when count > 0 -> (
+                  match key_number "condition" condition with
+                  | Some n when n > 0 ->
+                      let* () = atoms n in
+                      Ok first
+                  | _ -> malformed "a group line")
+              | _ -> malformed "a group line")
+          | _ -> malformed "a group line"
+        in
+        let* () =
+          match Option.map (String.split_on_char ' ') (line ()) with
+          | Some [ "witness"; w ] when key_number "case" w = Some first -> Ok ()
+          | _ -> malformed "a witness line"
+        in
+        let* args = arguments 0 [] in
+        match (framed "old", ()) with
+        | None, () -> malformed "a witness's old run"
+        | Some old_run, () -> (
+            match framed "new" with
+            | None -> malformed "a witness's new run"
+            | Some new_run ->
+                if first >= cases then malformed "a witness outside the declared cases"
+                else groups (index + 1) ((first, (args, old_run, new_run)) :: acc)))
+    | _ -> Ok (List.rev acc)
+  in
+  let* witnesses = groups 0 [] in
+  let rec case_lines next acc =
+    match peek () with
+    | Some header when String.starts_with ~prefix:"case " header -> (
+        ignore (line ());
+        let entry =
+          match String.split_on_char ' ' header with
+          | [ "case"; i; v; o; n ] -> (
+              match (key_number "index" i, key "verdict" v, key "old" o, key "new" n) with
+              | Some i, Some v, Some o, Some n -> Some (i, i, v, o, n)
+              | _ -> None)
+          | [ "case"; i; t; v; o; n ] -> (
+              match
+                (key_number "index" i, key_number "to" t, key "verdict" v, key "old" o, key "new" n)
+              with
+              | Some i, Some t, Some "unrun", Some o, Some n when t > i -> Some (i, t, "unrun", o, n)
+              | _ -> None)
+          | _ -> None
+        in
+        match entry with
+        | Some ((first, last, verdict, o, n) as entry)
+          when first >= next && last < cases && List.mem verdict verdicts && state_ok o
+               && state_ok n ->
+            case_lines (last + 1) (entry :: acc)
+        | _ -> malformed "a case line")
+    | _ -> Ok (List.rev acc)
+  in
+  let* recorded = case_lines 0 [] in
+  let* () =
+    match line () with
+    | Some "claims declared-support-only" when !pos = length -> Ok ()
+    | _ -> malformed "the claims line is missing, or bytes follow it"
+  in
+  (* the lines must account for the counts, and every witness must be a differing case *)
+  let tally prefix =
+    List.fold_left
+      (fun sum (first, last, verdict, _, _) ->
+        if String.starts_with ~prefix verdict then sum + (last - first + 1) else sum)
+      0 recorded
+  in
+  let d, i, f, u = counted in
+  let differing case =
+    List.exists
+      (fun (first, last, verdict, _, _) ->
+        case >= first && case <= last && String.starts_with ~prefix:"differ:" verdict)
+      recorded
+  in
+  if tally "differ:" <> d || tally "inconclusive" <> i || tally "failed" <> f || tally "unrun" <> u
+  then malformed "the case lines do not add up to the counts"
+  else if not (List.for_all (fun (case, _) -> differing case) witnesses) then
+    malformed "a witness is not a differing case"
+  else
+    Ok
+      {
+        report_request = request;
+        report_cases = cases;
+        report_recorded = recorded;
+        report_witnesses = witnesses;
+      }
+
+let report_request_identity report = request_identity report.report_request
+
+(** What the report says about case [n]; [None] when the report declares no such case. *)
+let recorded_case report n =
+  if n < 0 || n >= report.report_cases then None
+  else
+    let witness = List.assoc_opt n report.report_witnesses in
+    match
+      List.find_opt (fun (first, last, _, _, _) -> n >= first && n <= last) report.report_recorded
+    with
+    | Some (_, _, verdict, o, w) ->
+        Some
+          {
+            recorded_verdict = verdict;
+            recorded_old = o;
+            recorded_new = w;
+            recorded_witness = witness;
+          }
+    | None ->
+        Some
+          {
+            recorded_verdict = "agree";
+            recorded_old = "complete";
+            recorded_new = "complete";
+            recorded_witness = witness;
+          }
+
+(* the budget and mode a request was made with: its last three lines *)
+let request_settings request =
+  let find prefix =
+    List.find_opt (String.starts_with ~prefix) (String.split_on_char '\n' request)
+  in
+  let value name word =
+    let prefix = name ^ "=" in
+    if String.starts_with ~prefix word then
+      int_of_string_opt
+        (String.sub word (String.length prefix) (String.length word - String.length prefix))
+    else None
+  in
+  match
+    ( Option.map (String.split_on_char ' ') (find "budget "),
+      Option.map (String.split_on_char ' ') (find "mode ") )
+  with
+  | Some [ "budget"; _; fuel; max_cases ], Some mode -> (
+      match (value "fuel" fuel, value "max-cases" max_cases, mode) with
+      | Some fuel, Some max_cases, [ "mode"; "exhaustive" ] -> Some (fuel, max_cases, None)
+      | Some fuel, Some max_cases, [ "mode"; "sampled"; count; seed ] -> (
+          match (value "count" count, value "seed" seed) with
+          | Some count, Some seed -> Some (fuel, max_cases, Some (count, seed))
+          | _ -> None)
+      | _ -> None)
+  | _ -> None
+
+(* a request with its [select] line replaced, so a full review's request and the request of one of
+   its cases can be compared line by line *)
+let request_for_case request case =
+  String.concat "\n"
+    (List.map
+       (fun l ->
+         if String.starts_with ~prefix:"select " l then Printf.sprintf "select case=%d" case else l)
+       (String.split_on_char '\n' request))
+
+type replay = {
+  replayed : review;
+  replay_case : int;
+  replay_recorded : recorded;
+  replay_report : Hash.t;  (** the report's request identity *)
+  reproduced : (unit, string) result;  (** [Error what] names what no longer matches *)
+}
+
+let transcript_bytes run =
+  match run.transcript with Some t -> Observation_transcript.serialize t | None -> ""
+
+let replay options ~report ~case =
+  let* report = read_report report in
+  let* recorded =
+    match recorded_case report case with
+    | Some recorded -> Ok recorded
+    | None ->
+        refuse ~code:"E1018" "the report declares %d cases; there is no case %d" report.report_cases
+          case
+  in
+  let* () =
+    if recorded.recorded_verdict = "unrun" then
+      refuse ~code:"E1018"
+        "the report did not run case %d (it is unrun there), so there is nothing to reproduce" case
+    else Ok ()
+  in
+  let* fuel, max_cases, sample =
+    match request_settings report.report_request with
+    | Some settings -> Ok settings
+    | None -> refuse ~code:"E1018" "the report's request has no readable budget and mode lines"
+  in
+  let* () =
+    match sample with
+    | Some (count, _) when count > product_cap ->
+        refuse ~code:"E1018" "the report's request samples more than %d cases" product_cap
+    | _ -> Ok ()
+  in
+  (* every identity the report pinned must be the one these files give; the comparison happens
+     once the versions are prepared, before any field or case runs *)
+  let expected = String.split_on_char '\n' (request_for_case report.report_request case) in
+  let line_names =
+    [
+      "core";
+      "old";
+      "new";
+      "cases";
+      "domain";
+      "field";
+      "handle";
+      "wrap";
+      "policy";
+      "budget";
+      "select";
+      "mode";
+    ]
+  in
+  let request_matches request =
+    let actual = String.split_on_char '\n' request in
+    (* the line is named from the request these files make, never from the report's bytes *)
+    let name line =
+      let word =
+        match String.index_opt line ' ' with Some i -> String.sub line 0 i | None -> line
+      in
+      if List.mem word line_names then Printf.sprintf "its `%s` line differs" word
+      else "it has a different number of lines"
+    in
+    let rec first_difference = function
+      | e :: es, a :: as_ -> if e = a then first_difference (es, as_) else Some (name a)
+      | [], [] -> None
+      | _ :: _, [] -> Some "it has more lines"
+      | [], a :: _ -> Some (name a)
+    in
+    match first_difference (expected, actual) with
+    | None -> Ok ()
+    | Some what ->
+        refuse ~code:"E1018"
+          "these files and options do not make the report's request: %s (the request pins each \
+           source, the entry, domains, fields, handlers, wrap, policy and toolchain by identity)"
+          what
+  in
+  let* review =
+    run_guarded ~before_cases:request_matches
+      { options with fuel; max_cases; sample; only_case = Some case }
+  in
+  let verdict =
+    match review.verdicts.(case) with Differ k -> "differ:" ^ kind_name k | v -> verdict_name v
+  in
+  let old_run = review.old_runs.(case) and new_run = review.new_runs.(case) in
+  let reproduced =
+    if verdict <> recorded.recorded_verdict then
+      Error
+        (Printf.sprintf "the verdict is %s now and was %s in the report" verdict
+           recorded.recorded_verdict)
+    else if
+      state_name old_run.state <> recorded.recorded_old
+      || state_name new_run.state <> recorded.recorded_new
+    then Error "a version's run ended in a different state than the report records"
+    else
+      match recorded.recorded_witness with
+      | Some (_, old_bytes, _) when old_bytes <> transcript_bytes old_run ->
+          Error "the old version's observed run differs from the report's witness"
+      | Some (_, _, new_bytes) when new_bytes <> transcript_bytes new_run ->
+          Error "the new version's observed run differs from the report's witness"
+      | _ -> Ok ()
+  in
+  Ok
+    {
+      replayed = review;
+      replay_case = case;
+      replay_recorded = recorded;
+      replay_report = report_request_identity report;
+      reproduced;
+    }
+
+let render_replay r =
+  let review = r.replayed and case = r.replay_case in
+  let buf = Buffer.create 512 in
+  let line fmt =
+    Printf.ksprintf
+      (fun s ->
+        Buffer.add_string buf s;
+        Buffer.add_char buf '\n')
+      fmt
+  in
+  line "Replay of case %d (%d of %d) from behavior review %s" case (case + 1) review.total
+    (hex r.replay_report);
+  line "  arguments: %s"
+    (String.concat ", "
+       (List.mapi (fun k i -> display review.domains.(k).(i).data) (review.cases case)));
+  line "  old: %s" (describe_run review.old_runs.(case));
+  line "  new: %s" (describe_run review.new_runs.(case));
+  line "  verdict: %s (the report says %s)"
+    (match review.verdicts.(case) with Differ k -> "differ:" ^ kind_name k | v -> verdict_name v)
+    r.replay_recorded.recorded_verdict;
+  (match r.reproduced with
+  | Ok () ->
+      line "Reproduced: both versions ran as the report records%s."
+        (if r.replay_recorded.recorded_witness = None then ""
+         else ", and both observed runs equal its witness byte for byte")
+  | Error what -> line "Not reproduced: %s." what);
+  Buffer.contents buf
+
+(** 0 when the case ran as the report records, 1 otherwise. *)
+let replay_exit r = match r.reproduced with Ok () -> 0 | Error _ -> 1
+
+(* a data-v1 value an exported Case can spell as an expression and as a pattern *)
+type datum =
+  | D_int of string
+  | D_text of string
+  | D_tuple of datum list
+  | D_con of string * Hash.t * datum list
+
+(* [None] for anything else: a Real, a Hash, quoted code, an unexposed value, or malformed text *)
+let parse_datum data =
+  let n = String.length data in
+  let is_digit c = c >= '0' && c <= '9' in
+  let is_hex c = is_digit c || (c >= 'a' && c <= 'f') in
+  let name_char c = (c >= 'a' && c <= 'z') || is_digit c || String.contains "-.?!_'" c in
+  let ( let+ ) = Option.bind in
+  let rec value i =
+    if i >= n then None
+    else
+      match data.[i] with
+      | '"' ->
+          let rec close j =
+            if j >= n then None
+            else if data.[j] = '\\' then close (j + 2)
+            else if data.[j] = '"' then Some (j + 1)
+            else close (j + 1)
+          in
+          let+ stop = close (i + 1) in
+          Some (D_text (String.sub data i (stop - i)), stop)
+      | '(' ->
+          if i + 1 < n && data.[i + 1] = ')' then Some (D_tuple [], i + 2)
+          else if i + 7 <= n && String.sub data i 7 = "(quote " then None
+          else
+            let+ items, stop = items (i + 1) [] in
+            Some (D_tuple items, stop)
+      | c when is_digit c || (c = '-' && i + 1 < n && is_digit data.[i + 1]) ->
+          let rec stop j = if j < n && is_digit data.[j] then stop (j + 1) else j in
+          let j = stop (i + 1) in
+          (* a Real continues with a fraction or an exponent *)
+          if j < n && (data.[j] = '.' || data.[j] = 'e' || data.[j] = 'E') then None
+          else Some (D_int (String.sub data i (j - i)), j)
+      | c when c >= 'a' && c <= 'z' ->
+          let rec stop j = if j < n && name_char data.[j] then stop (j + 1) else j in
+          let j = stop i in
+          if j + 65 <= n && data.[j] = '#' && String.for_all is_hex (String.sub data (j + 1) 64)
+          then
+            let name = String.sub data i (j - i) in
+            let+ identity = Hash.of_hex (String.sub data (j + 1) 64) in
+            let after = j + 65 in
+            if after < n && data.[after] = '(' then
+              let+ arguments, stop = items (after + 1) [] in
+              Some (D_con (name, identity, arguments), stop)
+            else Some (D_con (name, identity, []), after)
+          else None
+      | _ -> None
+  (* items separated by ", " up to the closing parenthesis *)
+  and items i acc =
+    let+ item, j = value i in
+    if j < n && data.[j] = ')' then Some (List.rev (item :: acc), j + 1)
+    else if j + 1 < n && data.[j] = ',' && data.[j + 1] = ' ' then items (j + 2) (item :: acc)
+    else None
+  in
+  match value 0 with Some (datum, stop) when stop = n -> Some datum | _ -> None
+
+let rec datum_source = function
+  | D_int digits -> digits
+  | D_text literal -> literal
+  | D_tuple items -> "(" ^ String.concat ", " (List.map datum_source items) ^ ")"
+  | D_con (name, _, []) -> Surface_name.render Surface_name.Con name
+  | D_con (name, _, arguments) ->
+      Surface_name.render Surface_name.Con name
+      ^ "("
+      ^ String.concat ", " (List.map datum_source arguments)
+      ^ ")"
+
+let rec datum_constructors = function
+  | D_int _ | D_text _ -> []
+  | D_tuple items -> List.concat_map datum_constructors items
+  | D_con (name, identity, arguments) ->
+      (name, identity) :: List.concat_map datum_constructors arguments
+
+(** [export replay] is the source of a hermetic Warp [Case] that pins the replayed case to the new
+    version's result. It refuses (E1019) a case that did not replay, did not run to a result in the
+    new version, differs only in observed operations, or whose arguments or result cannot be written
+    as source; the text is checked with the new version and the cases file, and every constructor in
+    it must resolve to the recorded identity. *)
+let export r =
+  let review = r.replayed and case = r.replay_case in
+  let options = review.options in
+  let cannot fmt = refuse ~code:"E1019" fmt in
+  let* () =
+    match r.reproduced with
+    | Ok () -> Ok ()
+    | Error what -> cannot "case %d does not replay as the report records: %s" case what
+  in
+  let* () =
+    match review.verdicts.(case) with
+    | Agree | Differ Decision -> Ok ()
+    | Differ Failure_kind when review.new_runs.(case).state = Complete_run -> Ok ()
+    | Differ Effect ->
+        cannot
+          "case %d differs only in its observed operations; a Case that pins its result would pass \
+           on both versions"
+          case
+    | Differ Failure_kind ->
+        cannot "case %d fails in the new version; a failure is not pinned as a regression" case
+    | Inconclusive -> cannot "case %d is inconclusive; nothing certain can be pinned" case
+    | Both_failed -> cannot "case %d fails in both versions" case
+    | Unrun -> cannot "case %d did not run" case
+  in
+  let* () =
+    if options.handles <> [] then
+      cannot
+        "the review models root operations with --handle, which a hermetic Case cannot install; \
+         only reviews whose world is a --wrap handler can be exported"
+    else Ok ()
+  in
+  let result_data run =
+    match run.transcript with
+    | Some t -> (
+        match Observation_transcript.runs t with
+        | [ { status = Complete (Some (Observation_transcript.Data d)); _ } ] -> Some d
+        | _ -> None)
+    | None -> None
+  in
+  let* result =
+    match result_data review.new_runs.(case) with
+    | Some d -> (
+        match parse_datum d with
+        | Some datum -> Ok datum
+        | None ->
+            cannot
+              "the new version's result holds a value that cannot be written as a pattern (a Real, \
+               a Hash, quoted code or an unexposed value)")
+    | None ->
+        cannot
+          "the policy does not record the new version's result in full (results are ignored, or \
+           the field limit cut it), so there is nothing to pin"
+  in
+  let* arguments =
+    List.fold_right
+      (fun (k, i) acc ->
+        let* rest = acc in
+        match parse_datum review.domains.(k).(i).data with
+        | Some datum -> Ok (datum :: rest)
+        | None -> cannot "argument %d of case %d cannot be written as source" k case)
+      (List.mapi (fun k i -> (k, i)) (review.cases case))
+      (Ok [])
+  in
+  let target =
+    Surface_name.render Surface_name.Term (Option.value options.adapter ~default:options.entry)
+  in
+  let call =
+    Printf.sprintf "%s(%s)" target (String.concat ", " (List.map datum_source arguments))
+  in
+  let call =
+    match options.wrap with
+    | Some wrap ->
+        Printf.sprintf "%s(fn () -> %s)" (Surface_name.render Surface_name.Term wrap) call
+    | None -> call
+  in
+  let name = Printf.sprintf "review-case%d" case in
+  let old_line =
+    match review.verdicts.(case) with
+    | Agree -> "The old version returns the same: this case guards behaviour the change kept."
+    | _ -> (
+        match (review.old_runs.(case).state, result_data review.old_runs.(case)) with
+        | Complete_run, Some d -> "The old version returned: " ^ display d
+        | Complete_run, None -> "The old version returned a result the policy does not record."
+        | state, _ -> "The old version's run: " ^ state_name state)
+  in
+  let text =
+    String.concat "\n"
+      [
+        "-- Regression case exported by `jacquard review export`.";
+        Printf.sprintf "-- From case %d (%d of %d) of behavior review %s." case (case + 1)
+          review.total (hex r.replay_report);
+        "-- It pins the new version's result. " ^ old_line;
+        Printf.sprintf "-- Run: jacquard test %s %s <this file>" options.new_file options.cases_file;
+        name ^ " : Test";
+        Printf.sprintf "%s = Case(\"%s: review case %d\", fn () -> {" name options.entry case;
+        "  let returned = " ^ call;
+        Printf.sprintf
+          "  check.true(match returned { | %s -> True | _ -> False }, \"%s returned something else \
+           in review case %d\")"
+          (datum_source result) options.entry case;
+        "})";
+        "";
+      ]
+  in
+  (* the text must check where it will run, and name the constructors the report recorded *)
+  let assembled = String.concat "\n" [ options.new_source; options.cases_source; text ] in
+  let* checked =
+    match
+      check_source ~prelude_dir:options.prelude_dir
+        ~file:(Filename.remove_extension options.new_file ^ "+export.jac")
+        assembled
+    with
+    | Ok v -> Ok v
+    | Error diagnostics ->
+        Error
+          (diagnostic ~code:"E1019"
+             "the exported Case does not check with the new version and the cases file; \
+              diagnostics follow"
+          :: diagnostics)
+  in
+  let interface = Frontend.Checked.interface checked.artifact in
+  let bound name =
+    match Interface.find interface name Resolve.KCon with
+    | Some export -> Some export.Interface.hash
+    | None -> Prelude_identity.pinned_identity name Resolve.KCon
+  in
+  let stale =
+    List.find_opt
+      (fun (name, identity) ->
+        match bound name with Some h -> not (Hash.equal h identity) | None -> true)
+      (datum_constructors result @ List.concat_map datum_constructors arguments)
+  in
+  match stale with
+  | Some (name, _) ->
+      cannot
+        "the constructor `%s` in case %d does not name the recorded constructor in the new version"
+        (Surface_name.render Surface_name.Con name)
+        case
+  | None -> Ok text

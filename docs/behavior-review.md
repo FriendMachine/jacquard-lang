@@ -342,9 +342,74 @@ claims declared-support-only
 The same request (same file bytes, flags and toolchain) produces a
 byte-identical report. RW.8's witness replay is `--case K`: it reproduces the
 witness's two run transcripts (given enough fuel), and the cram checks that
-they are byte-equal to the report's witness blocks. Durable replay from a saved
-report and `export` are REV.2: they will refuse unless every `source` hash in
-the request matches the supplied files.
+they are byte-equal to the report's witness blocks.
+
+### 8.1 Replay from a saved report
+
+```
+jacquard review replay REPORT --case N --old OLD --new NEW --cases CASES --entry NAME
+    [--domain NAME]... [--field NAME]... [--adapter NAME] [--handle OP=NAME]... [--wrap NAME]
+    [--policy FILE]
+```
+
+Replay reruns case N under both versions and prints the two executions, the
+verdict beside the recorded one, and whether the case was reproduced.
+
+- **The report is read strictly.** Exactly the bytes of §6 are accepted: every
+  line in order, canonical numbers, case lines that add up to the counts, each
+  witness a differing case, and nothing after the claims line. Anything else is
+  E1018, and no report bytes are copied into the diagnostic.
+- **The request must match.** A report names nothing by path or by name: its
+  request (§5) pins each source, the entry, each domain, field, handler and
+  wrap, the policy and the toolchain by identity. Replay takes the files and
+  names again, builds the request for `select case=N`, and compares it with the
+  report's request (with its `select` line set to the same case) line by line.
+  Any difference is E1018, naming the line (`old`, `new`, `cases`, `policy`,
+  `wrap`, ...) from the rebuilt request. Building the request checks each
+  version and evaluates its domains, as §2 describes; no field and no case runs
+  before the requests match. An edited source, another policy, a dropped field and another
+  toolchain are all refused this way. A missing model is refused as in `review
+  run` (E1012).
+- **Budget and mode come from the report**, not from flags: replay has no
+  `--fuel`, `--max-cases`, `--sample` or `--seed`.
+- **Reproduced** means the verdict and both run states equal the report's, and,
+  when case N is a group's witness, both one-run transcripts equal the report's
+  witness blocks byte for byte. An agreeing case has no recorded transcripts,
+  so only its verdict and states are checked. A case the report lists as
+  `unrun` has nothing to reproduce and is refused (E1018).
+- **Exit status**: 0 reproduced, 1 not reproduced, 3 refused (a file path that
+  does not exist is a usage error, 124, as for every command). Replay needs
+  nothing but the files: it runs offline.
+
+### 8.2 Export
+
+```
+jacquard review export REPORT --case N -o FILE (the same version options as replay)
+```
+
+Export replays case N and, when it is reproduced, writes the source of one
+hermetic Warp `Case` that calls the new version's entry (or adapter) with the
+case's arguments, inside the `--wrap` handler if there is one, and checks that
+the result matches the new version's recorded result as a pattern. Run it with
+`jacquard test NEW CASES FILE`. For a case whose results differ it passes on the
+new version and fails on the old one; an agreeing case passes on both and
+guards behaviour the change kept. It is cached like any Warp test, so an edit
+to anything it calls runs it again.
+
+The old version's result is written in a comment, as the readable report shows
+it: only what the policy recorded, with constructor identities dropped. Export refuses (E1019), and writes nothing, when:
+
+- the case was not reproduced, or is `unrun`, `failed` or `inconclusive`, or
+  fails in the new version: only a result that was observed is pinned;
+- the case differs only in observed operations: a Case that pins its result
+  would pass on both versions;
+- the policy does not record the new result in full (results ignored, or the
+  field limit reached): a value the policy hides never reaches an export;
+- an argument or the result holds a Real, a Hash, quoted code or an unexposed
+  value, which cannot be written as a pattern;
+- the review used `--handle`: a hermetic Case cannot install root models;
+- the generated Case does not check with the new version and the cases file,
+  or a constructor in it no longer names the recorded identity.
 
 ## 9. Compatibility
 
@@ -352,3 +417,5 @@ No change to the kernel, `.jqd`, HASH_V0, stores, `relate`, observation
 policies or transcripts, Warp lanes or cache keys. New: the `jacquard review`
 command group, `behavior-review-request`/`-report` format 1, and E1010–E1015
 (rows in `docs/errors.md`; E1008–E1009 stay unassigned in the relational range).
+`review replay` and `review export` read report format 1 unchanged and add
+E1018 and E1019.

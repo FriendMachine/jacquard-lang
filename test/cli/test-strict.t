@@ -98,7 +98,7 @@ ruled out) and still completes an execution.
 Definitions are stored by content, so the markers carry bodies no one writes by
 accident: hand-written helpers that behave like them are ordinary code. A finished
 test beside an unfinished one is judged on its own. In `early`, only the default
-argument is left: `twice-heads` returns before `count` is ever performed.
+argument is left: `twice` returns before `count` is ever performed.
 
   $ cat > hand.jac <<'EOF'
   > none() = []
@@ -123,6 +123,25 @@ argument is left: `twice-heads` returns before `count` is ever performed.
   $ jacquard test --strict --no-cache coin.jac hand.jac; echo "exit:$?"
   UNFINISHED early/default argument left: it still uses scaffold.todo-argument
   PASS hand/hand-written helpers (1 check, 1 execution explored, complete)
+  1 passed, 0 failed, 0 skipped, 0 refused, 1 unfinished
+  exit:1
+
+Definitions written next to each other, with nothing between them, are still judged
+one by one: only the test that reaches the marker is unfinished.
+
+  $ cat > adjacent.jac <<'EOF'
+  > good-helper() = [True]
+  > bad-helper() = scaffold.todo-outcomes()
+  > fine = Case("finished beside a marker helper", fn () -> {
+  >   check.true(list.all?(good-helper(), fn (x) -> x), "all")
+  > })
+  > open = Case("unfinished", fn () -> {
+  >   check.true(list.all?(bad-helper(), fn (x) -> x), "all")
+  > })
+  > EOF
+  $ jacquard test --strict --no-cache adjacent.jac; echo "exit:$?"
+  PASS fine/finished beside a marker helper (1 check)
+  UNFINISHED open/unfinished: it still uses scaffold.todo-outcomes
   1 passed, 0 failed, 0 skipped, 0 refused, 1 unfinished
   exit:1
 

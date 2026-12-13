@@ -416,6 +416,7 @@ A definition or an effect repeated unchanged is one declaration: one Case, no co
   g-explored =
   $ jacquard test --no-cache repeated.jac repeated-explore-test.jac; echo "exit:$?"
   PASS g-explored/g on every outcome (TODO: state the property) (1 check, 2 executions explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy; `jacquard test --strict` fails this test
   1 passed, 0 failed, 0 skipped, 0 refused
   exit:0
 
@@ -440,6 +441,7 @@ operation, and the name now means the later one, so only the later effect is exp
   g-explored =
   $ jacquard test --no-cache shared.jac shared-explore-test.jac; echo "exit:$?"
   PASS g-explored/g on every outcome (TODO: state the property) (1 check, 2 executions explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy; `jacquard test --strict` fails this test
   1 passed, 0 failed, 0 skipped, 0 refused
   exit:0
 

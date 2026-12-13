@@ -48,7 +48,7 @@ report's request; the budget and mode are read from the report. A witness is
 reproduced when both observed runs equal the report's bytes.
 
   $ review replay report.txt --case 3; echo "exit=$?"
-  Replay of case 3 (4 of 16) from behavior review 52d49c9cbcd036114ee5aaf9b0182b72c9db6aca926afeb0f74bb23c855d72bc
+  Replay of case 3 (4 of 16) from behavior review 2922719b7d012511e53b459184a30b2b20f58985875c18fa2490699d6431dba9
     arguments: high, availability(up, down, down)
     old: dispatch(w1, "first \"up\"")
     new: dispatch(w1, "only")
@@ -156,7 +156,7 @@ result in a comment. It passes on the new version and fails on the old one.
   exit=0
   $ cat pinned.jac
   -- Regression case exported by `jacquard review export`.
-  -- From case 3 (4 of 16) of behavior review 52d49c9cbcd036114ee5aaf9b0182b72c9db6aca926afeb0f74bb23c855d72bc.
+  -- From case 3 (4 of 16) of behavior review 2922719b7d012511e53b459184a30b2b20f58985875c18fa2490699d6431dba9.
   -- It pins the new version's result. The old version returned: dispatch(w1, "first \"up\"")
   -- Run: jacquard test new.jac cases.jac <this file>
   review-case3 : Test

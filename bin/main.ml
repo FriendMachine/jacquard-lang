@@ -1877,6 +1877,14 @@ let test_cmd ?(strict = false) ?report files allows prelude cache_dir no_cache c
         if List.exists (same path) files then
           Some (path ^ " is one of the test files; the report would replace it")
         else if Sys.file_exists path && Sys.is_directory path then Some (path ^ " is a directory")
+        else if (not no_cache) && same path (Option.value cache_dir ~default:"test-cache") then
+          Some (path ^ " is the cache directory")
+        else if
+          match Unix.lstat path with
+          | { Unix.st_kind = Unix.S_REG; _ } -> false
+          | _ -> true
+          | exception Unix.Unix_error _ -> false
+        then Some (path ^ " exists and is not a regular file; the report would replace it")
         else
           let dir = Filename.dirname path in
           if path = "" then Some "the report path is empty"

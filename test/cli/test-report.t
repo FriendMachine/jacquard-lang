@@ -511,6 +511,17 @@ first: a test file, a directory or a path in a missing directory is refused (E10
   $ sed -n 2p refuse-missing.out
     Cause: missing/r.json: the directory missing does not exist
 
+  $ jacquard test --report cache-here --cache-dir cache-here keep.jac > refuse-cache.out 2>&1; echo "exit:$?"
+  exit:1
+  $ sed -n 2p refuse-cache.out
+    Cause: cache-here is the cache directory
+  $ ln -s nowhere dangling
+  $ jacquard test --report dangling keep.jac > refuse-link.out 2>&1; echo "exit:$?"
+  exit:1
+  $ sed -n 2p refuse-link.out
+    Cause: dangling exists and is not a regular file; the report would replace it
+  $ ls nowhere 2>&1 | grep -c "No such file"
+  1
   $ jacquard test --report "" keep.jac > refuse-empty.out 2>&1; echo "exit:$?"
   exit:1
   $ sed -n 2p refuse-empty.out
@@ -545,6 +556,15 @@ that is not valid UTF-8 is still written as valid JSON.
   $ LC_ALL=C grep -c "$(printf '\377')" world.json
   0
   [1]
+
+A command line that cannot be read stops before the report is touched, so an earlier
+report survives: check the exit status first.
+
+  $ echo "earlier" > earlier.json
+  $ jacquard test --report earlier.json no-such-file.jac > unread.out 2>&1; echo "exit:$?"
+  exit:124
+  $ cat earlier.json
+  earlier
 
 An empty strict run reports that nothing was discovered.
 

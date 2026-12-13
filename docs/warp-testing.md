@@ -500,11 +500,14 @@ whether a property you wrote is a good one. Evidence: `test/cli/test-strict.t`.
 ### A report for machines: `--report FILE`
 
 `jacquard test --report FILE` also writes the run as JSON. What the run prints and its exit
-status do not change. FILE is removed before anything runs and is written only when the suite
-reaches its summary, so a missing report means the run did not get that far (a file that does
-not load, a bad flag). The path is checked first: one of the test files, a directory, a path
-in a directory that does not exist, or a file that cannot be created is refused with E1020
-before any test runs. The report adds no timings and no paths of its own, so with `--seed` it is the same on every
+status do not change. Once the command line has been read, FILE is removed before anything
+else happens, and it is written only when the suite reaches its summary: a missing report means
+the run did not get that far (a file that does not load, `--schedules 0`). A command line that
+cannot be read at all (an unknown flag, a test file that does not exist, a malformed number;
+exit 124) stops before that and leaves an earlier FILE untouched, so read the report only after
+checking the exit status, which the report's `exit` must equal. The path is checked first: one of the test files, a directory, a path
+in a directory that does not exist, the cache directory, something that exists and is not a
+regular file, or a file that cannot be created is refused with E1020 before any test runs. The report adds no timings and no paths of its own, so with `--seed` it is the same on every
 run; labels, notes and failure messages are copied as printed (a failure under `--schedules`
 quotes its replay command, which names the prelude directory it was given). It is UTF-8: a byte
 of a label or message that is not valid UTF-8 is written as U+FFFD.
@@ -526,6 +529,11 @@ of a label or message that is not valid UTF-8 is written as U+FFFD.
   "tests_discovered": 1, "capped_explorations": 0, "exit": 0 }
 ```
 
+`run` records the settings that decide what the numbers mean: `strict`, the `seed`, the
+`--schedules` count or `null`, how properties were run (`{"mode": "sampled", "samples": N}` or
+`{"mode": "exhaustive", "budget": N}`) and whether the cache was in use. `tests_discovered` is
+the number of top-level tests found.
+
 One entry of `tests` per verdict the run prints, in the same order:
 
 | field | meaning |
@@ -542,9 +550,10 @@ One entry of `tests` per verdict the run prints, in the same order:
 | `unfinished` | why a strict run would not credit the entry: `scaffold-marker`, `no-checks`, `no-completed-execution`. Filled in whether or not the run is strict |
 | `unresolved` | the scaffold markers the test's definition still reaches |
 | `detail` | the runner's note as printed (sample counts, seeds, refusal reason, budget); for people, not for parsing |
-| `failures` | for `fail`: the failed checks' messages and the runtime error, as printed |
+| `failures` | for `fail`: `checks`, the failed checks' messages, and `error`, the runtime error or `null`, as printed. A case that fails under `--schedules` stops at the failing schedule: its `detail` says which, and its count covers the runs up to it |
 
-`totals` are the numbers of the closing line (`unfinished` counts only under `--strict`).
+`totals` are the numbers of the closing line (`unfinished` counts only under `--strict`) and of
+the cache line (`cache_hits`, `ran`).
 `capped_explorations` is the number of explorations that stopped at their limit during this
 suite, caught or not. `exit` is the process's exit status and follows from the rest: 1 for a
 failure, a capped exploration, or under `--strict` an unfinished entry or a run in which no

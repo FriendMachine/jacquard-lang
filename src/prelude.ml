@@ -200,6 +200,17 @@ let load ~dir store : ((string * Canon.decl_hashes list) list, Diag.t list) resu
               "explore.run-v0";
               (* TRACE.2: the traced exploration driver behind explore.traced *)
               "explore.traced-v0";
+              (* TRACE.3: helpers of the trace queries *)
+              "trace.compare-v0";
+              "trace.scan-v0";
+              "trace.clear-v0";
+              "trace.unkeyed-v0";
+              "trace.keys-v0";
+              "trace.for-key-v0";
+              "trace.outside-v0";
+              "trace.unquoted-v0";
+              "trace.ended-v0";
+              "trace.excluded-v0?";
               "instance.same-v0";
             ];
           let bind_operation_alias effect_name operation_name alias =

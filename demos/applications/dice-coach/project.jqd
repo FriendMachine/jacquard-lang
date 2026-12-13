@@ -4,5 +4,5 @@
   (namespace dice)
   (units "model.jac")
   (exports (term dice.interactive))
-  (deps (dep (as display) (path "../shared") (pin #84fec20490d518a11036e9f3996b57b2e4e5f77202f4bccbfdea6272d1ca5943)))
+  (deps (dep (as display) (path "../shared") (pin #985fb86e4b86d2df0b47dca72fc0a42c44ab151a691f881a0f8baa89f1f72bb4)))
   (entries (run demo (units "demo.jac") (grants console) (native)) (run interactive (units "interactive.jac") (grants console) (native)) (test suite (units "tests.jac"))))

@@ -393,8 +393,8 @@ a test source to save next to it, then run with `jacquard test FILE.jac FILE-exp
   `<effect>-world(body)` forwarding handler and an
   `<effect>-runs(thunk)` helper over `explore.all`. An operation returning `Bool`, `()` or a
   non-opaque type FILE declares whose constructors take no fields answers with all its outcomes; any
-  other operation answers from a generated `<op>-outcomes() = []` marked TODO (an empty list
-  prunes, so the scaffold runs before you fill it in). Types and effects are read from what
+  other operation answers from a generated `<op>-outcomes() = scaffold.todo-outcomes()` marked
+  TODO (the marker is an empty list, which prunes, so the scaffold runs before you fill it in). Types and effects are read from what
   FILE installs, by identity, and declarations in raw `jqd { }` blocks count. A name means its
   last declaration, but an operation keeps the type it was declared against: when a later type
   takes that type's constructor names, the operation's outcomes become a TODO list. An effect
@@ -405,7 +405,8 @@ a test source to save next to it, then run with `jacquard test FILE.jac FILE-exp
   declaration;
 - for each top-level function whose checked effects are exactly one of those effects, a `Case` that
   explores it with placeholder arguments (`0`, `""`, `False`, `0.0`, `[]`, `()`, and `0` for a
-  type variable) and checks a property left as `True`, with TODO in its label. Replace the
+  type variable), each wrapped in `scaffold.todo-argument(...)`, and checks the property
+  `scaffold.todo-property`, which holds for every run, with TODO in its label. Replace the
   placeholders too: an argument such as `0` may divide by zero, or make the function return
   before it performs any operation (one execution explored). A function with
   other parameter types or several effects gets a TODO comment instead, as does one that
@@ -433,6 +434,68 @@ are taken from what the file installs, including raw `jqd { }` blocks and genera
 accessors (`type Explore = | Plan(all: Int)` generates the accessor `explore.all`); and a file that `jacquard test`
 could not load with its scaffold (a top-level expression, or two generated names that coincide, as
 for `valid?` beside `valid`). Evidence: `test/cli/test-scaffold.t`.
+
+### Unfinished scaffolds and `--strict`
+
+A generated scaffold passes as it stands, so a passing run alone does not show that anyone
+stated a property. The scaffold therefore marks what it leaves open with three prelude
+functions, each of which behaves as the placeholder it stands for:
+
+| marker | behaves as | replace with |
+|---|---|---|
+| `scaffold.todo-outcomes()` | `[]` | the operation's outcomes |
+| `scaffold.todo-property(run)` | `True` | the property every run must satisfy |
+| `scaffold.todo-argument(v)` | `v` | an argument you chose |
+
+A test whose definition still reaches a marker, through any chain of references, is
+**unfinished**. The runner finds this from the stored definitions and the markers' identities,
+not from labels, comments or TODO text, and not from what a run happened to execute: a marker
+on a path the test never takes counts, reformatting changes nothing, and a result read from
+the cache is judged the same way as a fresh one. A `[]`, `0`, `False` or `True` you write
+yourself is your value, never a placeholder, and so is a helper of your own such as
+`none() = []` or `keep(x) = x`: definitions are stored by content, so each marker's body
+carries a text that makes its identity its own.
+
+Whether a test is unfinished is never stored. It is recomputed on every run from the test's
+definition, so marker status is never cached and an entry written by an ordinary run cannot
+grant a strict pass. (The cache does record, per outcome, how many explorations completed
+nothing; entries from builds before `warp-v8` are not reused.) Replacing a marker changes the test's identity,
+which makes its cached result stale in the usual way. The three markers are prelude
+definitions: adding them changed the prelude's identity once, and the pins of projects that
+record it were refreshed.
+
+An ordinary run reports such a test as it ran and adds a note naming the markers left:
+
+```text
+PASS twice-explored/twice on every outcome (TODO: state the property) (1 check, 1 execution explored, complete)
+  note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy; `jacquard test --strict` fails this test
+```
+
+`jacquard test --strict` credits only finished work. It reports `UNFINISHED`, in place of
+`PASS` or `WARN`, a test that:
+
+- still reaches a scaffold marker;
+- made no checks. For a `Prop` that means no case made a check, which includes a run of
+  zero cases (`--samples 0`); an ordinary run reports such a property `WARN`, as it does a
+  `Case`;
+- ran an exploration that completed no execution (every path was pruned). Each exploration
+  is judged on its own: one that completed nothing is not hidden by another in the same test
+  that completed something. One that ran while the test's own value was being built (a
+  `let` around its cases) counts against every case of that test. A top-level value is
+  computed once in a run, but an exploration that completed nothing while it was computed
+  counts against every test that reads the value, in whatever order the tests run and whether
+  or not their results come from the cache.
+- yielded no case at all (an empty `Group`, or one built from an empty list): it is reported
+  under the test's own name as having made no checks, in ordinary runs too.
+
+Markers are looked for per top-level test: the cases of one `Group` share its definition, so
+one marker anywhere in the group makes each of its cases unfinished.
+
+A strict run that discovers no test at all prints `UNFINISHED no test was discovered`, and
+one in which every test was skipped or refused prints `UNFINISHED no test ran`. The
+closing line counts unfinished tests, and any of these makes the run exit 1. A test that prunes
+some paths on purpose and still completes an execution passes. Strict mode does not judge
+whether a property you wrote is a good one. Evidence: `test/cli/test-strict.t`.
 
 ## 7. The cache, and what CI stops doing
 
@@ -485,8 +548,11 @@ others or leaves them unreachable), and a choice over more than 2^16 values
 shrinks by trying `lo` first and then halving its distance from `lo`.
 Reporting explored executions advances it to `warp-v7`: a cached outcome now
 records how many executions its test explored, so a cache hit repeats the
-count. Existing `warp-v1` to `warp-v6` files remain harmless in the result
-store but cannot satisfy a `warp-v7` lookup.
+count. Strict verification advances it to `warp-v8`: a property none of whose
+cases made a check is now recorded as having made no checks (an earlier build
+cached it as a pass), and an outcome records how many of its explorations
+completed no execution. Existing `warp-v1` to `warp-v7` files remain harmless in
+the result store but cannot satisfy a `warp-v8` lookup.
 
 Coverage gets the same semantic treatment: the interpreter records which
 definition hashes were evaluated under test, and `jacquard test --coverage` reports

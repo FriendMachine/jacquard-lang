@@ -28,8 +28,19 @@ property is a TODO. It is formatted, and checked together with FILE before it is
       "credit-up-to on every outcome (TODO: state the property)",
       fn () ->
         {
-          let runs = bank-runs(fn () -> credit-up-to("", 0, 0))
-          check.true(list.all?(runs, fn (run) -> True), "TODO: replace True with the property")
+          let runs =
+            bank-runs(
+              fn () ->
+                credit-up-to(
+                  scaffold.todo-argument(""),
+                  scaffold.todo-argument(0),
+                  scaffold.todo-argument(0),
+                ),
+            )
+          check.true(
+            list.all?(runs, fn (run) -> scaffold.todo-property(run)),
+            "TODO: replace scaffold.todo-property with the property",
+          )
         },
     )
   
@@ -39,13 +50,26 @@ property is a TODO. It is formatted, and checked together with FILE before it is
       "transfer on every outcome (TODO: state the property)",
       fn () ->
         {
-          let runs = bank-runs(fn () -> transfer("", "", 0))
-          check.true(list.all?(runs, fn (run) -> True), "TODO: replace True with the property")
+          let runs =
+            bank-runs(
+              fn () ->
+                transfer(
+                  scaffold.todo-argument(""),
+                  scaffold.todo-argument(""),
+                  scaffold.todo-argument(0),
+                ),
+            )
+          check.true(
+            list.all?(runs, fn (run) -> scaffold.todo-property(run)),
+            "TODO: replace scaffold.todo-property with the property",
+          )
         },
     )
   $ jacquard test machine.jac machine-explore-test.jac; echo "exit:$?"
   PASS credit-up-to-explored/credit-up-to on every outcome (TODO: state the property) (1 check, 1 execution explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy, scaffold.todo-argument with an argument you chose; `jacquard test --strict` fails this test
   PASS transfer-explored/transfer on every outcome (TODO: state the property) (1 check, 129 executions explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy, scaffold.todo-argument with an argument you chose; `jacquard test --strict` fails this test
   2 passed, 0 failed, 0 skipped, 0 refused
   cache: 0 hit, 2 ran
   exit:0
@@ -93,7 +117,9 @@ comments, and a polymorphic entry point gets a Case like any other.
   twice-explored =
   $ jacquard test edge.jac edge-explore-test.jac; echo "exit:$?"
   PASS pick-explored/pick on every outcome (TODO: state the property) (1 check, 2 executions explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy, scaffold.todo-argument with an argument you chose; `jacquard test --strict` fails this test
   PASS twice-explored/twice on every outcome (TODO: state the property) (1 check, 2 executions explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy, scaffold.todo-argument with an argument you chose; `jacquard test --strict` fails this test
   2 passed, 0 failed, 0 skipped, 0 refused
   cache: 0 hit, 2 ran
   exit:0
@@ -149,13 +175,14 @@ Generated names drop a trailing `?` or `!` from the name they are built from.
   $ jacquard test --scaffold marks.jac > marks-explore-test.jac; echo "exit:$?"
   exit:0
   $ grep -E "^[a-z?-]+ (:|=)|^[a-z?-]+\(" marks-explore-test.jac
-  count-outcomes() = []
+  count-outcomes() = scaffold.todo-outcomes()
   coin-world(
   coin-runs(thunk) = explore.all(fn () -> coin-world(thunk))
   heads-explored : Test
   heads-explored =
   $ jacquard test marks.jac marks-explore-test.jac; echo "exit:$?"
   PASS heads-explored/heads? on every outcome (TODO: state the property) (1 check, 1 execution explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-outcomes with the operation's outcomes, scaffold.todo-property with the property every run must satisfy, scaffold.todo-argument with an argument you chose; `jacquard test --strict` fails this test
   1 passed, 0 failed, 0 skipped, 0 refused
   cache: 0 hit, 1 ran
   exit:0
@@ -198,6 +225,7 @@ accessor is caught too; a name in another kind (a function named `test`) is no c
   exit:0
   $ jacquard test fn-test.jac fn-test-explore-test.jac; echo "exit:$?"
   PASS test-explored/test on every outcome (TODO: state the property) (1 check, 2 executions explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy, scaffold.todo-argument with an argument you chose; `jacquard test --strict` fails this test
   1 passed, 0 failed, 0 skipped, 0 refused
   cache: 0 hit, 1 ran
   exit:0
@@ -247,6 +275,7 @@ taken for one that performs FILE's `Check`.
   uses-own-explored =
   $ jacquard test --no-cache samename.jac samename-explore-test.jac; echo "exit:$?"
   PASS uses-own-explored/uses-own on every outcome (TODO: state the property) (1 check, 2 executions explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy; `jacquard test --strict` fails this test
   1 passed, 0 failed, 0 skipped, 0 refused
   exit:0
 
@@ -269,6 +298,7 @@ now and gets none; `g` is defined twice and gets one.
   g-explored =
   $ jacquard test --no-cache redefined.jac redefined-explore-test.jac; echo "exit:$?"
   PASS g-explored/g on every outcome (TODO: state the property) (1 check, 2 executions explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy; `jacquard test --strict` fails this test
   1 passed, 0 failed, 0 skipped, 0 refused
   exit:0
 
@@ -290,6 +320,7 @@ constructor names, the outcomes cannot be written down, so the list is a TODO, n
   h-explored =
   $ jacquard test --no-cache oldtype.jac oldtype-explore-test.jac; echo "exit:$?"
   PASS h-explored/h on every outcome (TODO: state the property) (1 check, 0 executions explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-outcomes with the operation's outcomes, scaffold.todo-property with the property every run must satisfy; `jacquard test --strict` fails this test
   1 passed, 0 failed, 0 skipped, 0 refused
   exit:0
 
@@ -315,6 +346,7 @@ functions get their Cases.
   new-user-explored =
   $ jacquard test --no-cache oldeffect.jac oldeffect-explore-test.jac; echo "exit:$?"
   PASS new-user-explored/new-user on every outcome (TODO: state the property) (1 check, 2 executions explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy; `jacquard test --strict` fails this test
   1 passed, 0 failed, 0 skipped, 0 refused
   exit:0
 
@@ -332,6 +364,7 @@ returns an effectful function is not an entry point. A scaffold without a Case s
   exit:0
   $ jacquard test --no-cache locals.jac locals-explore-test.jac 2>&1; echo "exit:$?"
   PASS toss-explored/toss on every outcome (TODO: state the property) (1 check, 2 executions explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy; `jacquard test --strict` fails this test
   1 passed, 0 failed, 0 skipped, 0 refused
   exit:0
   $ cat > holder.jac <<'EOF'
@@ -383,6 +416,7 @@ A definition or an effect repeated unchanged is one declaration: one Case, no co
   g-explored =
   $ jacquard test --no-cache repeated.jac repeated-explore-test.jac; echo "exit:$?"
   PASS g-explored/g on every outcome (TODO: state the property) (1 check, 2 executions explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy; `jacquard test --strict` fails this test
   1 passed, 0 failed, 0 skipped, 0 refused
   exit:0
 
@@ -407,6 +441,7 @@ operation, and the name now means the later one, so only the later effect is exp
   g-explored =
   $ jacquard test --no-cache shared.jac shared-explore-test.jac; echo "exit:$?"
   PASS g-explored/g on every outcome (TODO: state the property) (1 check, 2 executions explored, complete)
+    note: unfinished scaffold: replace scaffold.todo-property with the property every run must satisfy; `jacquard test --strict` fails this test
   1 passed, 0 failed, 0 skipped, 0 refused
   exit:0
 

@@ -50,3 +50,13 @@ let pinned store name kind =
   | _ -> None
 
 let pinned_identity name kind = Hashtbl.find_opt table (name, kind)
+
+(* every identity the prelude binds publicly, for callers that walk references and can stop at
+   the prelude's edge *)
+let pinned_hashes : (Hash.t, unit) Hashtbl.t Lazy.t =
+  lazy
+    (let set = Hashtbl.create (Hashtbl.length table) in
+     Hashtbl.iter (fun _ hash -> Hashtbl.replace set hash ()) table;
+     set)
+
+let is_pinned hash = Hashtbl.mem (Lazy.force pinned_hashes) hash

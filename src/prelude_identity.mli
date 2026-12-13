@@ -22,3 +22,6 @@ val pinned : Store.t -> string -> Resolve.nkind -> Hash.t option
 val pinned_identity : string -> Resolve.nkind -> Hash.t option
 (** [pinned_identity name kind] is the identity pinned for [name] and [kind] by this build, whatever
     any store holds; [None] when the prelude does not define it. For diagnostics. *)
+
+val is_pinned : Hash.t -> bool
+(** [is_pinned hash] is whether this build's prelude binds some public name to [hash]. *)

@@ -340,6 +340,9 @@ val capped_explorations : ctx -> int
 (** [capped_explorations ctx] counts the explorations that stopped at their limit during the run of
     [ctx], including ones whose failure a program caught. *)
 
+val empty_explorations : ctx -> int
+(** [empty_explorations ctx] counts the explorations that completed no execution in this run. *)
+
 val with_fresh_exploration : ctx -> (unit -> 'a) -> 'a * (int * bool) option
 (** [with_fresh_exploration ctx f] runs [f] in a fresh exploration scope and returns the summed
     [(executions, complete)] it recorded, or [None] when it explored nothing. The enclosing scope is

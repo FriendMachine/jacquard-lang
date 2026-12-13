@@ -82,3 +82,42 @@ val render : review -> string
     compared and covered, the counts, each exception with the pairs that used it, and one witness
     per kind of finding; then the status and a closing line that states the scope's counts. It says
     nothing differs only when the exit is 0. *)
+
+(** {1 Saved reports: replay and export (REV.6)} *)
+
+type replay
+
+val replay :
+  options -> report:string -> case:int -> witness:int * int -> (replay, Diag.t list) result
+(** [replay options ~report ~case ~witness:(old, new)] reruns one witness of a saved report: in each
+    version, the one execution that makes the choices the report records for it, in the recorded
+    order, and nothing else. The budgets and the sampling mode come from the report, not from
+    [options]; each replayed execution may use the report's whole fuel allowance. Refused (E1018)
+    for a report that does not parse as what {!serialize} writes (only the case's request and the
+    witness's own choices, traces and verdict are then rechecked), a case or witness it does not
+    hold, a case that was not run, and files or names whose request differs from the recorded one in
+    any line (the line is named from the request the files make). Nothing runs before the requests
+    match. *)
+
+val render_replay : replay -> string
+(** The two executions, the verdict beside the recorded one, and whether the witness was reproduced;
+    when it was not, the first step or trace line that differs. *)
+
+val replay_exit : replay -> int
+(** 0 when each version made the recorded choices and gave the recorded trace byte for byte and the
+    pair has the recorded verdict; 1 otherwise. *)
+
+val exported_case_name : replay -> expect:Branch_review.side -> string
+(** The name of the Case that {!export} declares for this witness and side. *)
+
+val export : replay -> expect:Branch_review.side -> (string, Diag.t list) result
+(** [export replay ~expect] is the source of a hermetic Warp [Case] that makes the choices the
+    [expect] version's execution made, in order, and checks that the entry returns what that version
+    returned. The caller names the side: nothing is chosen for them. The Case explores nothing else,
+    and fails naming the first step at which a run leaves the recorded choices. Refused (E1019) when
+    the witness was not reproduced, the chosen side returned no value, both sides return the same
+    value, the policy does not record the result or an outcome on the path in full, a value cannot
+    be written as source, the text does not check with the new version and the cases file, a
+    constructor in it no longer names the recorded identity, or the Case, run once on the [expect]
+    version before it is returned, does not check there or does not yield the pinned result. The
+    command then runs `jacquard test` on the text before writing it; this function does not. *)

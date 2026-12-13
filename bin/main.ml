@@ -4170,13 +4170,103 @@ let review_run_cmd old_file new_file cases_file entry domains fields adapter han
               if written = ok then status else written))
 
 (* REV.5: two versions under one model, condition by condition *)
+(* whether an exported Case passes when `jacquard test VERSION CASES FILE` runs it: the test
+   command itself is run here, quietly, on the text in a private file. Export has already run
+   the Case's computation; this adds every rule of the test runner (how files are loaded, an
+   exploration that stopped at a limit) without restating any of them. *)
+let exported_case_passes ~prelude ~version ~cases ~out ~name text =
+  let format = !selected_diagnostic_format in
+  let flush_all () =
+    Format.pp_print_flush Format.std_formatter ();
+    Format.pp_print_flush Format.err_formatter ();
+    flush stdout;
+    flush stderr
+  in
+  let created = ref [] in
+  let finish () =
+    selected_diagnostic_format := format;
+    List.iter
+      (fun (path, is_dir) ->
+        try if is_dir then Sys.rmdir path else Sys.remove path with Sys_error _ -> ())
+      !created
+  in
+  let passed report =
+    (* the report lists each test with its name and then its status; the Case's own entry
+       decides, so a failing test that VERSION or CASES holds does not *)
+    match In_channel.with_open_bin report In_channel.input_all with
+    | contents ->
+        let wanted = Printf.sprintf "\"name\": \"%s/" name in
+        let rec scan found = function
+          | [] -> false
+          | line :: rest ->
+              let line = String.trim line in
+              if String.starts_with ~prefix:wanted line then scan true rest
+              else if found && String.starts_with ~prefix:"\"status\":" line then
+                String.starts_with ~prefix:"\"status\": \"pass\"" line
+              else if found && String.starts_with ~prefix:"\"name\":" line then false
+              else scan found rest
+        in
+        scan false (String.split_on_char '\n' contents)
+  in
+  match
+    let dir = Filename.temp_dir ~perms:0o700 "jacquard-export-" ".case" in
+    created := [ (dir, true) ];
+    (* the name the user's file will have: the test command reads the syntax from it *)
+    let file = Filename.concat dir (Filename.basename out) in
+    let report = Filename.concat dir "report.json" in
+    created := [ (file, false); (report, false); (dir, true) ];
+    Out_channel.with_open_bin file (fun channel -> output_string channel text);
+    let argv =
+      Array.of_list
+        ([ "jacquard test"; "--no-cache"; "--report"; report ]
+        @ (match prelude with Some dir -> [ "--prelude=" ^ dir ] | None -> [])
+        (* file names are arguments, whatever they look like *)
+        @ [ "--"; version; cases; file ])
+    in
+    flush_all ();
+    let saved_out = Unix.dup Unix.stdout in
+    let saved_err =
+      try Unix.dup Unix.stderr
+      with error ->
+        Unix.close saved_out;
+        raise error
+    in
+    let restore () =
+      flush_all ();
+      Unix.dup2 saved_out Unix.stdout;
+      Unix.dup2 saved_err Unix.stderr;
+      Unix.close saved_out;
+      Unix.close saved_err
+    in
+    (match
+       let null = Unix.openfile Filename.null [ Unix.O_WRONLY ] 0 in
+       Unix.dup2 null Unix.stdout;
+       Unix.dup2 null Unix.stderr;
+       Unix.close null;
+       try ignore (Cmd.eval' ~catch:true ~argv test_t) with _ -> ()
+     with
+    | () -> restore ()
+    | exception error ->
+        restore ();
+        raise error);
+    Sys.file_exists report && passed report
+  with
+  | result ->
+      finish ();
+      result
+  | exception (Sys_error _ | Unix.Unix_error _) ->
+      finish ();
+      false
+
 let review_branches_cmd old_file new_file cases_file entry adapter model domains skips correlates
     inserts values policy_path fuel max_executions max_events max_pairs max_cases sample seed report
-    prelude =
+    replay_report replay_case replay_witness expect out prelude =
   (* the report path is checked, and a report an earlier run left there removed, before anything
      else: the conventions of `test --report`. Every file named on the command line is an input. *)
   match
-    Option.bind report
+    (* a replay writes no report: the combination is refused below, and nothing is removed *)
+    Option.bind
+      (if Option.is_some replay_report then None else report)
       (report_path_refusal
          ~inputs:([ old_file; new_file; cases_file ] @ Option.to_list policy_path)
          ~input_kind:"one of the review's input files" ~cache:None)
@@ -4302,6 +4392,104 @@ let review_branches_cmd old_file new_file cases_file entry adapter model domains
           }
       with
       | Error ds -> review_refused ds
+      | Ok options when Option.is_some replay_report -> (
+          (* REV.6: rerun one witness of a saved report; budgets and mode come from the report *)
+          let usage =
+            "Replay with --replay REPORT --case N --witness OLD:NEW, and add --expect old or \
+             --expect new with -o FILE to export a regression."
+          in
+          let refused fmt =
+            Printf.ksprintf
+              (fun cause ->
+                review_refused [ Behavior_review.diagnostic ~next_step:usage ~code:"E1015" cause ])
+              fmt
+          in
+          let report_path = Option.get replay_report in
+          let witness =
+            Option.bind replay_witness (fun spec ->
+                match String.split_on_char ':' spec with
+                | [ o; n ] -> (
+                    match (int_of_string_opt o, int_of_string_opt n) with
+                    | Some o, Some n -> Some (o, n)
+                    | _ -> None)
+                | _ -> None)
+          in
+          let side =
+            match expect with
+            | None -> Ok None
+            | Some "old" -> Ok (Some Branch_review.Old)
+            | Some "new" -> Ok (Some Branch_review.New)
+            | Some other -> Error other
+          in
+          match (replay_case, witness, side, out, report) with
+          | _, _, _, _, Some _ -> refused "--report cannot be combined with --replay"
+          | None, _, _, _, _ -> refused "--replay needs --case N"
+          | _, None, _, _, _ ->
+              refused "--replay needs --witness OLD:NEW, two execution numbers of a witness line"
+          | _, _, Error other, _, _ -> refused "--expect %S: the side is old or new" other
+          | _, _, Ok (Some _), None, _ -> refused "--expect needs -o FILE for the exported case"
+          | _, _, Ok (Some _), Some out, _ when not (Filename.check_suffix out ".jac") ->
+              refused
+                "-o %S: the exported case is surface source, and `jacquard test` reads the syntax \
+                 from the name, so the file must end in .jac"
+                out
+          | _, _, Ok None, Some _, _ ->
+              refused
+                "-o needs --expect old or --expect new: the side whose result the regression pins \
+                 is the reviewer's choice"
+          | Some case, Some witness, Ok side, out, None -> (
+              match read_file report_path with
+              | exception Sys_error message ->
+                  review_refused
+                    [
+                      Behavior_review.diagnostic ~code:"E1018"
+                        (Printf.sprintf "cannot read %s: %s" report_path message);
+                    ]
+              | report -> (
+                  match Branch_review_report.replay options ~report ~case ~witness with
+                  | Error ds -> review_refused ds
+                  | Ok replay -> (
+                      match (side, out) with
+                      | Some expect, Some out -> (
+                          match Branch_review_report.export replay ~expect with
+                          | Error ds -> review_refused ds
+                          | Ok text ->
+                              let version =
+                                match expect with
+                                | Branch_review.Old -> old_file
+                                | Branch_review.New -> new_file
+                              in
+                              if
+                                exported_case_passes ~prelude ~version ~cases:cases_file ~out
+                                  ~name:(Branch_review_report.exported_case_name replay ~expect)
+                                  text
+                              then write_output ~what:"exported case" ~out text
+                              else
+                                review_refused
+                                  [
+                                    Behavior_review.diagnostic ~code:"E1019"
+                                      ~next_step:
+                                        "Pin this case by hand: `jacquard test` cannot run the \
+                                         exported Case on that version (a version file it cannot \
+                                         load, or an exploration inside the entry that stops at a \
+                                         limit)."
+                                      (Printf.sprintf
+                                         "the exported Case does not pass when `jacquard test` \
+                                          runs it with %S and %S, the version whose result it pins"
+                                         version cases_file);
+                                  ])
+                      | _ ->
+                          print_string (Branch_review_report.render_replay replay);
+                          Branch_review_report.replay_exit replay))))
+      | Ok _ when replay_case <> None || replay_witness <> None || expect <> None || out <> None ->
+          review_refused
+            [
+              Behavior_review.diagnostic
+                ~next_step:
+                  "Replay with --replay REPORT --case N --witness OLD:NEW, and add --expect old or \
+                   --expect new with -o FILE to export a regression."
+                ~code:"E1015" "--case, --witness, --expect and -o belong to --replay REPORT";
+            ]
       | Ok options -> (
           match Branch_review_report.run options with
           | Error ds -> review_refused ds
@@ -4622,6 +4810,35 @@ let review_t =
                 ~doc:
                   "Also write the canonical report data to FILE, replacing a report an earlier run \
                    left there. The path is checked before anything runs.")
+        $ Arg.(
+            value
+            & opt (some string) None
+            & info [ "replay" ] ~docv:"REPORT"
+                ~doc:
+                  "Rerun one witness of a saved report instead of reviewing (REV.6). Pass the \
+                   files, names and scope the report was made from; the budgets and the mode come \
+                   from the report. Exits 0 when the witness is reproduced, 1 when it is not, 3 \
+                   when the request is refused.")
+        $ Arg.(
+            value
+            & opt (some int) None
+            & info [ "case" ] ~docv:"N" ~doc:"With --replay: the case of the witness.")
+        $ Arg.(
+            value
+            & opt (some string) None
+            & info [ "witness" ] ~docv:"OLD:NEW"
+                ~doc:"With --replay: the witness, by the execution numbers of its witness line.")
+        $ Arg.(
+            value
+            & opt (some string) None
+            & info [ "expect" ] ~docv:"SIDE"
+                ~doc:
+                  "With --replay and -o: export a regression Case that pins the result of that \
+                   side (old or new) in the witness's condition.")
+        $ Arg.(
+            value
+            & opt (some string) None
+            & info [ "o"; "output" ] ~docv:"FILE" ~doc:"With --replay --expect: the exported case.")
         $ prelude_arg)
   in
   Cmd.group

@@ -193,3 +193,19 @@ val export : replay -> (string, Diag.t list) result
     operations, comes from a review with [--handle] models, or whose arguments or result cannot be
     written as source. The text is checked with the new version and the cases file, and each
     constructor in it must resolve to the identity the report recorded. *)
+
+(** {2 Values as source} *)
+
+type datum
+(** A recorded value an exported Case can spell both as an expression and as a pattern. *)
+
+val parse_datum : string -> datum option
+(** [parse_datum data] reads a data-v1 rendering. [None] for a Real, a Hash, quoted code, an
+    unexposed value or malformed text. *)
+
+val datum_source : datum -> string
+(** The value as surface source. *)
+
+val stale_constructor : checked_version -> datum list -> string option
+(** The surface name of the first constructor in the values that does not name its recorded identity
+    in the checked version, if any. *)

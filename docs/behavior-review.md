@@ -523,3 +523,77 @@ decides whether two calls ask the model the same question, so a difference in a 
 shows as `unmatched reason=ambiguous` without the argument. The input values, the choice sites
 and outcomes, and the values an exception names are the reviewer's own and are written in
 full, so keep protected data out of them.
+
+### 10.1 Replaying a witness and keeping it as a regression
+
+```
+jacquard review branches (the files, names, scope and policy of the review)
+    --replay REPORT --case N --witness OLD:NEW [--expect old|new -o FILE]
+```
+
+**Replay** reruns one witness of a saved report. `OLD:NEW` are the execution numbers of its
+`witness` line. In each version it runs the one execution that makes the choices the report
+records for that side, in the recorded order, and nothing else: no other outcome is tried.
+
+- **The report must parse.** A file that is not in the form `--report` writes, a case or
+  witness the report does not hold, and a case that was not run are E1018. Replay then relies
+  on three parts of the report and rechecks them: the case's request, the witness's recorded
+  choices and traces, and its verdict. The rest (counts, summaries, the other pairs and
+  witnesses) is not recomputed, so an edit there is not noticed.
+- **The request must match.** The command builds the request of case N from the files, names,
+  scope and policy it is given and compares it with the recorded one line by line. Any
+  difference is E1018, quoting the first line of the request the files make that differs (the
+  `entry` or `model` identities, the case's input, the `policy`, a scope line), and nothing
+  runs. An edited version, another model, another input for the case, another policy and
+  another scope are refused this way. A case the report lists as not run has nothing to
+  replay and is refused too.
+- **Budgets and mode come from the report.** The values of `--fuel`, the `--max-*` flags and
+  `--sample` are not used. Each replayed execution may use the report's whole fuel allowance.
+- **Reproduced** means each version made the recorded choices and its trace equals the
+  recorded one byte for byte, and the pair is judged as the report records. Otherwise the
+  output names the first thing that differs: the choice (by its number among the recorded
+  ones) where the run met something else or an outcome that is not offered, a run that ended
+  before the recorded choices did, or the first line of the trace that differs.
+- **Exit status**: 0 reproduced, 1 not reproduced, 3 refused. Replay needs only the files.
+
+**Export** (`--expect SIDE -o FILE`) replays the witness and, when it is reproduced, writes the
+source of one Warp `Case`. The Case carries its own small handler, which answers each choice of
+the model with the recorded outcome of the `SIDE` execution, in order, and checks that the
+outcome at the recorded position is still the recorded one; it calls the entry (or
+adapter) with the case's arguments under the model and checks that the result matches what
+that side returned. It explores nothing: it is one run. Run it with `jacquard test VERSION
+CASES FILE`.
+
+- **The reviewer names the side.** `--expect new` pins the new version's answer (the usual
+  choice for an accepted change), `--expect old` the old one (for a change that is rejected).
+  There is no default, and `-o` without `--expect` is refused, as is an `-o` name that does
+  not end in `.jac` (the test command reads the syntax from the name): the tool never decides that a
+  recorded result is the intended one.
+- **On changed code** the Case passes while the entry meets the recorded choices and returns
+  the pinned value. If a run meets a different choice, a choice the record does not have, an
+  outcome that is no longer offered or is another value, or ends early, the Case fails and its message names the
+  number of recorded choices made before that step and the reason. This is how it differs
+  from replay: replay is strict about identity and refuses changed files; the exported Case
+  is meant to be run on changed files and reports drift as a failure.
+- Export refuses (E1019), and writes nothing, when the witness is not reproduced; the chosen
+  side returned no value in that condition; both sides return the same value (they differ in
+  what they ask the model, and a Case that pins the result would pass on both); the policy
+  does not record results or does not record the value in full; an argument or the result
+  holds a Real, a Hash, quoted code or a value that is not data; an outcome taken on the
+  recorded path is such a value, or is one the policy does not record in full (the Case pins
+  each outcome, so it must be able to write it); the Case does not pass on the version whose
+  result it pins: before anything is written its computation is run there, and then `jacquard
+  test VERSION CASES FILE` is run on the text itself under the name `-o` gives it, and the
+  Case not passing in either is a refusal (that run also runs any tests VERSION and CASES
+  hold; their results do not decide) (one
+  execution of a Case may ask its model 1000 things, counting a choice the entry makes itself,
+  and record 128 MiB; a review can record a longer execution; the first run has the report's
+  fuel); the generated Case does not
+  check with the new version and the cases file; or a constructor in it no longer names the
+  recorded identity. An existing FILE is never replaced (E1301).
+- The exported file contains the case's arguments, the choice sites, the outcomes taken and
+  the pinned result.
+  Arguments and responses of the model's operations are not written to it.
+
+A failing path of an exploring test is replayed the same way by hand, with
+`demos/worlds/replay/along.jac`; see `docs/warp-testing.md`.

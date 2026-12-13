@@ -2008,6 +2008,21 @@ let rec datum_constructors = function
   | D_con (name, identity, arguments) ->
       (name, identity) :: List.concat_map datum_constructors arguments
 
+(* the first constructor of [data] that no longer names its recorded identity in [checked] *)
+let stale_constructor (checked : checked_version) data =
+  let interface = Frontend.Checked.interface checked.artifact in
+  let bound name =
+    match Interface.find interface name Resolve.KCon with
+    | Some export -> Some export.Interface.hash
+    | None -> Prelude_identity.pinned_identity name Resolve.KCon
+  in
+  Option.map
+    (fun (name, _) -> Surface_name.render Surface_name.Con name)
+    (List.find_opt
+       (fun (name, identity) ->
+         match bound name with Some h -> not (Hash.equal h identity) | None -> true)
+       (List.concat_map datum_constructors data))
+
 (** [export replay] is the source of a hermetic Warp [Case] that pins the replayed case to the new
     version's result. It refuses (E1019) a case that did not replay, did not run to a result in the
     new version, differs only in observed operations, or whose arguments or result cannot be written
@@ -2133,22 +2148,9 @@ let export r =
               diagnostics follow"
           :: diagnostics)
   in
-  let interface = Frontend.Checked.interface checked.artifact in
-  let bound name =
-    match Interface.find interface name Resolve.KCon with
-    | Some export -> Some export.Interface.hash
-    | None -> Prelude_identity.pinned_identity name Resolve.KCon
-  in
-  let stale =
-    List.find_opt
-      (fun (name, identity) ->
-        match bound name with Some h -> not (Hash.equal h identity) | None -> true)
-      (datum_constructors result @ List.concat_map datum_constructors arguments)
-  in
-  match stale with
-  | Some (name, _) ->
+  match stale_constructor checked (result :: arguments) with
+  | Some name ->
       cannot
         "the constructor `%s` in case %d does not name the recorded constructor in the new version"
-        (Surface_name.render Surface_name.Con name)
-        case
+        name case
   | None -> Ok text

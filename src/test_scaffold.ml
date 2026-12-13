@@ -54,95 +54,31 @@ let file_names (tops : Surface_ast.top list) =
       | Surface_ast.TopExpr _ | Surface_ast.RawTop _ | Surface_ast.TopHole _ -> acc)
     no_names tops
 
-(* split "A, B (C, D), E" at commas outside brackets *)
-let split_top_commas text =
-  let parts = ref [] and depth = ref 0 and start = ref 0 in
-  String.iteri
-    (fun i c ->
-      match c with
-      | '(' | '[' | '{' -> incr depth
-      | ')' | ']' | '}' -> decr depth
-      | ',' when !depth = 0 ->
-          parts := String.sub text !start (i - !start) :: !parts;
-          start := i + 1
-      | _ -> ())
-    text;
-  parts := String.sub text !start (String.length text - !start) :: !parts;
-  List.rev_map String.trim !parts |> List.filter (fun s -> s <> "")
-
-(* A checked signature `forall ... . (P1, P2) ->{E1, E2 | e} R`: its parameter types, the effects
-   of its outermost row, and the result type's text. *)
-let parse_signature signature =
-  let signature = String.trim signature in
-  (* a quantifier only names type and row variables: drop it *)
-  let signature =
-    if String.length signature > 7 && String.sub signature 0 7 = "forall " then
-      match String.index_opt signature '.' with
-      | Some dot -> String.trim (String.sub signature (dot + 1) (String.length signature - dot - 1))
-      | None -> signature
-    else signature
-  in
-  if String.length signature = 0 || signature.[0] <> '(' then None
-  else
-    let depth = ref 0 and close = ref (-1) in
-    String.iteri
-      (fun i c ->
-        if !close < 0 then
-          match c with
-          | '(' -> incr depth
-          | ')' ->
-              decr depth;
-              if !depth = 0 then close := i
-          | _ -> ())
-      signature;
-    if !close < 0 then None
-    else
-      let params = split_top_commas (String.sub signature 1 (!close - 1)) in
-      let rest = String.sub signature (!close + 1) (String.length signature - !close - 1) in
-      let rest = String.trim rest in
-      if String.length rest < 3 || String.sub rest 0 3 <> "->{" then None
-      else
-        match String.index_opt rest '}' with
-        | None -> None
-        | Some brace ->
-            (* a row `{E1, E2 | e}`: its tail variable is not an effect *)
-            let row = String.sub rest 3 (brace - 3) in
-            let row =
-              match String.index_opt row '|' with Some bar -> String.sub row 0 bar | None -> row
-            in
-            let effects = split_top_commas row in
-            let result = String.sub rest (brace + 1) (String.length rest - brace - 1) in
-            Some (params, effects, result)
-
-(* whether a rendered signature's effect rows name [effect] *)
-let mentions_effect signature eff =
-  let n = String.length signature and m = String.length eff in
-  let is_ident c =
-    match c with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '.' | '?' -> true | _ -> false
-  in
-  let rec go i =
-    i + m <= n
-    && (String.sub signature i m = eff
-        && (i = 0 || not (is_ident signature.[i - 1]))
-        && (i + m = n || not (is_ident signature.[i + m]))
-       || go (i + 1))
-  in
-  String.contains signature '{' && go 0
-
-(* a placeholder argument for a rendered parameter type; a type FILE declares under a prelude
-   type's name renders the same, so it gets none *)
-let placeholder ~types ty =
-  let own name = List.mem_assoc name types in
-  match ty with
-  | "Int" when not (own "int") -> Some "0"
-  | "Text" when not (own "text") -> Some "\"\""
-  | "Bool" when not (own "bool") -> Some "False"
-  | "Real" when not (own "real") -> Some "0.0"
-  | "()" -> Some "()"
-  | _ when String.length ty >= 5 && String.sub ty 0 5 = "List " && not (own "list") -> Some "[]"
-  (* a bare type variable: any value instantiates it *)
-  | _ when String.length ty > 0 && String.for_all (fun c -> c >= 'a' && c <= 'z') ty -> Some "0"
+(* a placeholder argument for a checked parameter type, chosen by the type's identity: a type
+   FILE declares under a prelude type's name is another type and gets none *)
+let placeholder (ty : Types.ty) =
+  let prelude name = Prelude_identity.pinned_identity name Resolve.KType in
+  let is name h = match prelude name with Some p -> Hash.equal p h | None -> false in
+  match Types.repr ty with
+  | Types.TCon (h, []) when is "int" h -> Some "0"
+  | Types.TCon (h, []) when is "text" h -> Some "\"\""
+  | Types.TCon (h, []) when is "bool" h -> Some "False"
+  | Types.TCon (h, []) when is "real" h -> Some "0.0"
+  | Types.TCon (h, [ _ ]) when is "list" h -> Some "[]"
+  | Types.TTuple [] -> Some "()"
+  (* a type variable: any value instantiates it *)
+  | Types.TVar _ | Types.TSkolem _ -> Some "0"
   | _ -> None
+
+(* the effects a checked type's arrows perform, outermost first *)
+let rec arrow_effects (ty : Types.ty) =
+  match Types.repr ty with
+  | Types.TArrow (params, row, result) ->
+      (Types.repr_row row).Types.effects
+      @ List.concat_map arrow_effects params
+      @ arrow_effects result
+  | Types.TCon (_, args) | Types.TTuple args -> List.concat_map arrow_effects args
+  | _ -> []
 
 (** The names FILE installs, from its checked declarations (each with its introduced names and
     schemes): written in surface syntax or as a raw [jqd { }] block, including generated field
@@ -182,9 +118,24 @@ let installed_names (tops : (Kernel.top * (string * string) list) list) =
    identity. *)
 type installed_type = { tname : string; opaque : bool; con_fields : (string * int) list }
 type installed_op = { oname : string; omode : Kernel.op_mode; arity : int; oresult : Kernel.ty }
-type installed_effect = { ename : string; evars : string list; ops : installed_op list }
+
+type installed_effect = {
+  ename : string;
+  evars : string list;
+  ops : installed_op list;
+  ehashes : Hash.t list;  (** the identities this declaration introduced *)
+  current : bool;  (** whether the effect's name is still bound to this declaration *)
+  taken_ops : string list;
+      (** operations whose names a later declaration took: a handler clause, written by name, would
+          answer the other operation *)
+}
+
+(* A top-level term FILE installs, as checked: [current] when its name is still bound to it. *)
+type entry = { name : string; scheme : Types.scheme; signature : string; current : bool }
 
 type model = {
+  cons_by_name : (string * installed_type) list;
+      (** each constructor name with the type that declared it last *)
   types_by_name : (string * installed_type) list;
   types_by_hash : (Hash.t * installed_type) list;
   effects : installed_effect list;
@@ -195,7 +146,16 @@ let replace key value list =
     List.map (fun (k, v) -> if k = key then (k, value) else (k, v)) list
   else list @ [ (key, value) ]
 
-let model_of (tops : (Kernel.top * Canon.decl_hashes option) list) =
+let model_of ?(bound = fun _ _ -> None) (tops : (Kernel.top * Canon.decl_hashes option) list) =
+  let hashes_of = function
+    | None -> []
+    | Some (ids : Canon.decl_hashes) -> ids.decl_hash :: List.map snd ids.named
+  in
+  let is_current kind name identity =
+    match bound name kind with
+    | Some h -> List.exists (Hash.equal h) (hashes_of identity)
+    | None -> false
+  in
   List.fold_left
     (fun model (top, identity) ->
       match top with
@@ -221,6 +181,8 @@ let model_of (tops : (Kernel.top * Canon.decl_hashes option) list) =
               in
               {
                 model with
+                cons_by_name =
+                  List.fold_left (fun acc (c, _) -> replace c t acc) model.cons_by_name t.con_fields;
                 types_by_name = replace tname t model.types_by_name;
                 types_by_hash = List.map (fun h -> (h, t)) hashes @ model.types_by_hash;
               }
@@ -229,6 +191,23 @@ let model_of (tops : (Kernel.top * Canon.decl_hashes option) list) =
                 {
                   ename;
                   evars;
+                  ehashes = hashes_of identity;
+                  current = is_current Resolve.KEffect ename identity;
+                  taken_ops =
+                    List.filter_map
+                      (fun (o : Kernel.opspec) ->
+                        match (identity, bound o.op_name Resolve.KOp) with
+                        | Some (ids : Canon.decl_hashes), Some now ->
+                            if
+                              (* an effect and its operation may share a spelling: any identity
+                               this declaration introduced under the name will do *)
+                              List.exists
+                                (fun (n, mine) -> n = o.op_name && Hash.equal mine now)
+                                ids.named
+                            then None
+                            else Some o.op_name
+                        | _ -> None)
+                      ops;
                   ops =
                     List.map
                       (fun (o : Kernel.opspec) ->
@@ -241,21 +220,38 @@ let model_of (tops : (Kernel.top * Canon.decl_hashes option) list) =
                       ops;
                 }
               in
+              (* every declaration is kept: a function checked against an earlier declaration of
+                 the name performs that one, not the one the name is bound to now *)
+              (* a declaration repeated unchanged is the same declaration: one record *)
               let effects =
-                if List.exists (fun x -> x.ename = ename) model.effects then
-                  List.map (fun x -> if x.ename = ename then e else x) model.effects
-                else model.effects @ [ e ]
+                List.filter_map
+                  (fun x ->
+                    if x.ename <> ename then Some x
+                    else if x.ehashes <> [] && x.ehashes = e.ehashes then None
+                    else Some { x with current = false })
+                  model.effects
+                @ [ { e with current = e.current || bound ename Resolve.KEffect = None } ]
               in
               { model with effects }))
-    { types_by_name = []; types_by_hash = []; effects = [] }
+    { cons_by_name = []; types_by_name = []; types_by_hash = []; effects = [] }
     tops
 
 (* The finite outcomes of an operation's result type, when they can be listed: Bool, (), or a
    non-opaque type FILE installs whose constructors all take no fields. *)
 let outcomes model (ty : Kernel.ty) =
   let listed (t : installed_type) =
-    if (not t.opaque) && t.con_fields <> [] && List.for_all (fun (_, n) -> n = 0) t.con_fields then
-      Some (List.map (fun (c, _) -> pascal c) t.con_fields)
+    (* a type FILE declared again later keeps its identity in the operation, but its constructor
+       names may now build the later type: its outcomes cannot be written down *)
+    let still_named =
+      List.for_all
+        (fun (c, _) ->
+          match List.assoc_opt c model.cons_by_name with Some owner -> owner == t | None -> false)
+        t.con_fields
+    in
+    if
+      still_named && (not t.opaque) && t.con_fields <> []
+      && List.for_all (fun (_, n) -> n = 0) t.con_fields
+    then Some (List.map (fun (c, _) -> pascal c) t.con_fields)
     else None
   in
   let prelude_bool = Prelude_identity.pinned_identity "bool" Resolve.KType in
@@ -276,24 +272,61 @@ let outcomes model (ty : Kernel.ty) =
     scaffold defines or relies on, so the scaffold would not test what it says. [signatures] maps
     each top-level term to its checked signature. *)
 let generate ?(installed = no_names) ~model ~file ~(tops : Surface_ast.top list)
-    ~(signatures : (string * string) list) () =
+    ~(entries : entry list) () =
   generated := [];
-  (* names of the types FILE installs, for placeholders: a FILE `Int` gets none *)
-  let types = List.map (fun (n, _) -> (n, ())) model.types_by_name in
+  let surface = file_names tops in
+  let own_types = installed.types @ surface.types
+  and own_cons = installed.cons @ surface.cons
+  and own_terms = installed.terms @ surface.terms in
+  (* a name the scaffold binds locally; beside a constructor of FILE spelled the same it would
+     be flagged (W1201), so it takes a suffix until it is free *)
+  let rec local name = if List.mem name own_cons then local (name ^ "x") else name in
   let explorable (e : installed_effect) =
-    e.evars = [] && e.ops <> [] && List.for_all (fun o -> o.omode = Kernel.Multi) e.ops
+    e.current && e.taken_ops = [] && e.evars = [] && e.ops <> []
+    && List.for_all (fun o -> o.omode = Kernel.Multi) e.ops
+  in
+  let effect_of hash =
+    List.find_opt
+      (fun (e : installed_effect) -> List.exists (Hash.equal hash) e.ehashes)
+      model.effects
   in
   let effects =
     List.filter_map
       (fun (e : installed_effect) -> if explorable e then Some (e.ename, e.ops) else None)
       model.effects
   in
+  let why_skipped (e : installed_effect) =
+    if not e.current then "a later declaration of the name replaces it"
+    else if e.taken_ops <> [] then
+      Printf.sprintf "a later declaration took the name of its operation %s"
+        (String.concat ", " (List.map term e.taken_ops))
+    else if e.evars <> [] then "it takes parameters"
+    else if e.ops = [] then "it has no operations"
+    else "it is not `multi`"
+  in
   let skipped_effects =
     List.filter_map
-      (fun (e : installed_effect) -> if explorable e then None else Some e.ename)
+      (fun (e : installed_effect) ->
+        (* one line per name: an earlier declaration is mentioned only when the current one of
+           that name is explored *)
+        let current_skipped =
+          List.exists
+            (fun (x : installed_effect) -> x.ename = e.ename && x.current && not (explorable x))
+            model.effects
+        in
+        if explorable e || ((not e.current) && current_skipped) then None
+        else Some (Surface_name.render Surface_name.Effect e.ename, why_skipped e))
       model.effects
+    |> List.sort_uniq compare
   in
-  if effects = [] then Ok None
+  if effects = [] then
+    match skipped_effects with
+    | [] -> Ok None
+    | skipped ->
+        Error
+          (Printf.sprintf "%s declares no effect the scaffold can explore: %s" file
+             (String.concat "; "
+                (List.map (fun (name, why) -> name ^ " is skipped because " ^ why) skipped)))
   else
     let b = Buffer.create 2048 in
     let line fmt =
@@ -305,11 +338,7 @@ let generate ?(installed = no_names) ~model ~file ~(tops : Surface_ast.top list)
     in
     line "-- Exploration tests for %s, generated by `jacquard test --scaffold`." file;
     line "-- Save next to it and run: jacquard test %s <this file>" file;
-    List.iter
-      (fun name ->
-        line "-- %s is not explored: exploration needs a `multi` effect without parameters."
-          (Surface_name.render Surface_name.Effect name))
-      skipped_effects;
+    List.iter (fun (name, why) -> line "-- %s is not explored: %s." name why) skipped_effects;
     line "";
     (* operations whose outcomes cannot be listed come first: the formatter places a definition
        before its first use, which would otherwise move it above this header *)
@@ -332,8 +361,8 @@ let generate ?(installed = no_names) ~model ~file ~(tops : Surface_ast.top list)
       todo_outcomes;
     List.iter
       (fun (name, operations) ->
-        line "%s(body) = handle body() {" (derived name "world");
-        line "  | return v -> v";
+        line "%s(%s) = handle %s() {" (derived name "world") (local "body") (local "body");
+        line "  | return %s -> %s" (local "v") (local "v");
         List.iter
           (fun op ->
             (* the arguments are not used: `_` binds nothing, so no constructor can shadow it *)
@@ -347,63 +376,107 @@ let generate ?(installed = no_names) ~model ~file ~(tops : Surface_ast.top list)
                   Printf.sprintf "explore.branch(\"%s\", %s())" op.oname
                     (derived op.oname "outcomes")
             in
-            line "  | %s(%s) resume k -> k(%s)"
+            line "  | %s(%s) resume %s -> %s(%s)"
               (Surface_name.render Surface_name.Op op.oname)
-              (String.concat ", " params) answer)
+              (String.concat ", " params) (local "k") (local "k") answer)
           operations;
         line "}";
         line "";
-        line "%s(thunk) = explore.all(fn () -> %s(thunk))" (derived name "runs")
-          (derived name "world");
+        line "%s(%s) = explore.all(fn () -> %s(%s))" (derived name "runs") (local "thunk")
+          (derived name "world") (local "thunk");
         line "")
       effects;
-    let effect_names =
-      List.map (fun (name, _) -> Surface_name.render Surface_name.Effect name) effects
+    let shown hash =
+      match effect_of hash with
+      | Some e -> Surface_name.render Surface_name.Effect e.ename
+      | None -> "another effect"
     in
+    let cases = ref 0 in
+    (* one decision per name: the definition the name is bound to, which is the one a Case calls *)
     List.iter
-      (fun (name, signature) ->
-        match parse_signature signature with
-        | Some (_, _, result) when List.exists (fun e -> mentions_effect result e) effect_names ->
-            line "-- TODO: %s returns a function that performs an effect (%s); write its case." name
-              signature
-        | Some (params, [ eff ], _) when List.mem eff effect_names ->
-            let args = List.map (placeholder ~types) params in
-            if List.exists Option.is_none args then
-              line "-- TODO: %s takes arguments the scaffold cannot fill in (%s); write its case."
-                name signature
-            else begin
-              let args = List.filter_map Fun.id args in
-              line "%s : Test" (derived name "explored");
-              line "%s = Case(\"%s on every outcome (TODO: state the property)\", fn () -> {"
-                (derived name "explored") name;
-              let effect_kernel =
-                fst
-                  (List.find
-                     (fun (name, _) -> Surface_name.render Surface_name.Effect name = eff)
-                     effects)
-              in
-              line "  let runs = %s(fn () -> %s(%s))" (derived effect_kernel "runs") (term name)
-                (String.concat ", " args);
+      (fun (entry : entry) ->
+        let name = entry.name and signature = entry.signature in
+        let file_effect hash = effect_of hash <> None in
+        let explored hash = match effect_of hash with Some e -> explorable e | None -> false in
+        match Types.repr entry.scheme.Types.ty with
+        | Types.TArrow (params, row, result) -> (
+            let performed = (Types.repr_row row).Types.effects in
+            let inner = arrow_effects result in
+            match List.filter (fun h -> file_effect h && not (explored h)) performed with
+            | skipped :: _ ->
+                line "-- TODO: %s performs %s, which is not explored (%s); write its case." name
+                  (shown skipped)
+                  (match effect_of skipped with Some e -> why_skipped e | None -> "")
+            | [] -> (
+                if List.exists explored inner then
+                  line
+                    "-- TODO: %s returns a function that performs an effect (%s); write its case."
+                    name signature
+                else
+                  match performed with
+                  | [ eff ] when explored eff ->
+                      let args = List.map placeholder params in
+                      if List.exists Option.is_none args then
+                        line
+                          "-- TODO: %s takes arguments the scaffold cannot fill in (%s); write its \
+                           case."
+                          name signature
+                      else begin
+                        let args = List.filter_map Fun.id args in
+                        let effect_kernel =
+                          match effect_of eff with Some e -> e.ename | None -> assert false
+                        in
+                        incr cases;
+                        line "%s : Test" (derived name "explored");
+                        line
+                          "%s = Case(\"%s on every outcome (TODO: state the property)\", fn () -> {"
+                          (derived name "explored") name;
+                        line "  let %s = %s(fn () -> %s(%s))" (local "runs")
+                          (derived effect_kernel "runs") (term name) (String.concat ", " args);
+                        line
+                          "  check.true(list.all?(%s, fn (%s) -> True), \"TODO: replace True with \
+                           the property\")"
+                          (local "runs") (local "run");
+                        line "})";
+                        line ""
+                      end
+                  | _ when List.exists explored performed ->
+                      line
+                        "-- TODO: %s performs several effects (%s); a scaffold Case explores one. \
+                         Write its case."
+                        name signature
+                  | _ -> ()))
+        | ty ->
+            if List.exists (fun h -> effect_of h <> None) (arrow_effects ty) then
               line
-                "  check.true(list.all?(runs, fn (run) -> True), \"TODO: replace True with the \
-                 property\")";
-              line "})";
-              line ""
-            end
-        | Some (_, effects, _) when List.exists (fun e -> List.mem e effect_names) effects ->
-            line
-              "-- TODO: %s performs several effects (%s); a scaffold Case explores one. Write its \
-               case."
-              name signature
-        | None when List.exists (fun e -> mentions_effect signature e) effect_names ->
-            line "-- TODO: %s has a signature the scaffold cannot call (%s); write its case." name
-              signature
-        | _ -> ())
-      signatures;
-    let surface = file_names tops in
-    let own_types = installed.types @ surface.types
-    and own_cons = installed.cons @ surface.cons
-    and own_terms = installed.terms @ surface.terms in
+                "-- TODO: %s is a value that holds a function performing an effect (%s); write its \
+                 case."
+                name signature)
+      (List.filter
+         (fun (e : entry) ->
+           (* a generated field accessor (`<type>.<field>`) is not an entry point *)
+           let accessor =
+             List.exists
+               (fun (tname, _) ->
+                 let prefix = tname ^ "." in
+                 String.length e.name > String.length prefix
+                 && String.sub e.name 0 (String.length prefix) = prefix
+                 && not (List.mem e.name surface.terms))
+               model.types_by_name
+           in
+           e.current && not accessor)
+         (* a definition repeated unchanged is listed once per occurrence: one decision a name *)
+         (List.fold_left
+            (fun kept (e : entry) ->
+              if List.exists (fun (k : entry) -> k.name = e.name && k.current = e.current) kept then
+                kept
+              else kept @ [ e ])
+            [] entries));
+    if !cases = 0 then
+      line
+        "-- No Case was generated: no function of %s performs exactly one explored effect and \
+         takes only arguments the scaffold can fill in."
+        file;
     (* a generated name is a term; a constructor spelled the same is refused too, to be safe *)
     let taken =
       List.filter (fun n -> List.mem n own_terms || List.mem n own_cons) (List.rev !generated)

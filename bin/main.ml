@@ -1879,11 +1879,16 @@ let test_cmd ?(strict = false) ?report files allows prelude cache_dir no_cache c
         else if Sys.file_exists path && Sys.is_directory path then Some (path ^ " is a directory")
         else
           let dir = Filename.dirname path in
-          if not (Sys.file_exists dir && Sys.is_directory dir) then
+          if path = "" then Some "the report path is empty"
+          else if not (Sys.file_exists dir && Sys.is_directory dir) then
             Some (Printf.sprintf "%s: the directory %s does not exist" path dir)
           else
+            (* writing is tried now, so a path that cannot be written is refused before any
+               test runs; nothing is left behind until the suite reaches its summary *)
             try
               if Sys.file_exists path then Sys.remove path;
+              close_out (open_out path);
+              Sys.remove path;
               None
             with Sys_error message -> Some message)
   in

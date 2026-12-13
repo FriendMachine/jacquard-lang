@@ -502,9 +502,12 @@ whether a property you wrote is a good one. Evidence: `test/cli/test-strict.t`.
 `jacquard test --report FILE` also writes the run as JSON. What the run prints and its exit
 status do not change. FILE is removed before anything runs and is written only when the suite
 reaches its summary, so a missing report means the run did not get that far (a file that does
-not load, a bad flag). The path is checked first: one of the test files, a directory, or a path
-in a directory that does not exist is refused with E1020 before any test runs. The report holds no timings and no absolute paths; with `--seed` it is
-the same on every run.
+not load, a bad flag). The path is checked first: one of the test files, a directory, a path
+in a directory that does not exist, or a file that cannot be created is refused with E1020
+before any test runs. The report adds no timings and no paths of its own, so with `--seed` it is the same on every
+run; labels, notes and failure messages are copied as printed (a failure under `--schedules`
+quotes its replay command, which names the prelude directory it was given). It is UTF-8: a byte
+of a label or message that is not valid UTF-8 is written as U+FFFD.
 
 ```json
 { "format": "jacquard-test-report", "version": 1,
@@ -527,13 +530,13 @@ One entry of `tests` per verdict the run prints, in the same order:
 
 | field | meaning |
 |---|---|
-| `name`, `test` | the printed label (`<test>/<case label>`, so a nested case names its path) and the top-level test it belongs to |
+| `name`, `test` | the printed label (`<test>/<case label>`, so a nested case names its path) and the top-level test it belongs to. Two cases given the same label have the same `name` |
 | `kind` | `hermetic`, `world` or `relational` |
-| `status` | `pass`, `no-checks` (printed `WARN`), `fail`, `skipped`, `refused` or `incomplete` (ran out of a `--fuel`, `--alloc` or registry budget) |
+| `status` | `pass`, `no-checks` (printed `WARN`), `fail`, `skipped`, `refused` or `incomplete` (ran out of a `--fuel`, `--alloc` or registry budget). An entry a strict run prints as `UNFINISHED` keeps the status it would otherwise have and has `credited` false |
 | `credited` | whether this run counts the entry as verified: `pass` or `no-checks`, and under `--strict` only with an empty `unfinished` |
 | `evidence` | what a passing count counts: `checks`, `checks-under-schedules`, `sampled-cases` (a `Prop` under sampling), `exhaustive-cases` (a `Prop` verified over its whole domain) or `relational` |
 | `checks`, `cases` | the number of checks, or of property cases; `null` where the other applies or the test did not pass |
-| `exploration` | `null` when the test reported no exploration, which is not zero executions. Otherwise `executions` (completed executions, summed over the test's explorations, nested ones included), `complete` (false when an exploration stopped at its limit), and `counts`: `completed-executions`, or `completed-executions-summed-over-schedules` with the number of `schedules`, which is a sum over runs and not a number of distinct executions |
+| `exploration` | `null` when the test reported no exploration, which is not zero executions. Otherwise `executions` (completed executions, summed over the test's explorations, nested ones included), `complete` (false when an exploration stopped at its limit), and `counts`: `completed-executions`, or `completed-executions-summed-over-schedules` with the number of `schedules`, which is a sum over runs and not a number of distinct executions. Only a `Case` runs under `--schedules`; a world test, a property and a relational test run once and say `completed-executions`. A property or relational test does not report the explorations it runs: its `exploration` is `null`, as its printed line has no count |
 | `empty_exploration` | whether an exploration the test ran or relies on (through a value it reads) completed no execution, even when `executions` is above zero because another exploration completed some |
 | `cached` | whether the verdict was read from the cache; a cached entry otherwise equals the fresh one |
 | `unfinished` | why a strict run would not credit the entry: `scaffold-marker`, `no-checks`, `no-completed-execution`. Filled in whether or not the run is strict |

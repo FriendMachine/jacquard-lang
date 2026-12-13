@@ -511,6 +511,41 @@ first: a test file, a directory or a path in a missing directory is refused (E10
   $ sed -n 2p refuse-missing.out
     Cause: missing/r.json: the directory missing does not exist
 
+  $ jacquard test --report "" keep.jac > refuse-empty.out 2>&1; echo "exit:$?"
+  exit:1
+  $ sed -n 2p refuse-empty.out
+    Cause: the report path is empty
+
+A world test runs once whatever `--schedules` says, and its count says so; a message
+that is not valid UTF-8 is still written as valid JSON.
+
+  $ printf 'a\377b' > bytes.txt
+  $ cat > world.jac <<'EOF'
+  > explores : WorldTest
+  > explores = Wcase("world explores", fn () ->
+  >   check.eq(list.length(explore.all(fn () -> pay-world(all, both))), 9, int.eq, int.show, "nine"))
+  > bytes : WorldTest
+  > bytes = Wcase("odd bytes", fn () -> check.true(False, read("bytes.txt")))
+  > EOF
+  $ jacquard test --no-cache --seed 1 --schedules 3 --allow console --allow fs --allow clock --allow net --report world.json clean.jac world.jac > world.out; echo "exit:$?"
+  exit:1
+  $ grep "world explores\|nine/nine" world.out
+  PASS explores/world explores (1 check, 9 executions explored, complete)
+  PASS nine/nine executions (schedules: 3, seed 1, 27 executions explored, complete)
+  $ grep -A12 '"name": "explores/world explores' world.json | grep -E '"(executions|counts|schedules)"'
+          "executions": 9,
+          "counts": "completed-executions",
+          "schedules": null
+  $ grep -A12 '"name": "nine/nine' world.json | grep -E '"(executions|counts|schedules)"'
+          "executions": 27,
+          "counts": "completed-executions-summed-over-schedules",
+          "schedules": 3
+  $ LC_ALL=C grep -c "a...b" world.json
+  1
+  $ LC_ALL=C grep -c "$(printf '\377')" world.json
+  0
+  [1]
+
 An empty strict run reports that nothing was discovered.
 
   $ echo "one() = 1" > none.jac

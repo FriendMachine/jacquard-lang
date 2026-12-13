@@ -1794,6 +1794,22 @@ let exploration_json ?schedules (explored : (int * bool) option) : Yojson.Safe.t
           ("schedules", match schedules with None -> `Null | Some n -> `Int n);
         ]
 
+(** [report_text s] is [s] as valid UTF-8: a report is JSON, and a label or message can carry any
+    bytes a test read from the world; each byte that is not part of a valid sequence becomes U+FFFD.
+*)
+let report_text s =
+  let b = Buffer.create (String.length s) in
+  let rec go i =
+    if i < String.length s then begin
+      let d = String.get_utf_8_uchar s i in
+      if Uchar.utf_decode_is_valid d then Buffer.add_utf_8_uchar b (Uchar.utf_decode_uchar d)
+      else Buffer.add_utf_8_uchar b Uchar.rep;
+      go (i + Uchar.utf_decode_length d)
+    end
+  in
+  go 0;
+  Buffer.contents b
+
 let refused_note note = String.length note >= 7 && String.sub note 0 7 = "refused"
 
 (** [outcome_status o] is the verdict as the report names it: pass, no-checks, fail, refused or
@@ -1823,7 +1839,7 @@ let report_outcome ~strict ~markers ~kind ?schedules (o : outcome) : Yojson.Safe
   let reasons =
     match o.verdict with Some (Pass _ | NoChecks) -> strict_reason_codes ~markers o | _ -> []
   in
-  let strings l = `List (List.map (fun x -> `String x) l) in
+  let strings l = `List (List.map (fun x -> `String (report_text x)) l) in
   (* what a passing count counts; the runner's notes are its only record of the lane *)
   let starts prefix =
     match o.note with
@@ -1832,21 +1848,26 @@ let report_outcome ~strict ~markers ~kind ?schedules (o : outcome) : Yojson.Safe
     | None -> false
   in
   let evidence =
-    if starts "prop:" then "sampled-cases"
+    if starts "prop: falsified exhaustively" || starts "prop: exhaustive" then "exhaustive-cases"
+    else if starts "prop:" then "sampled-cases"
     else if starts "verified" then "exhaustive-cases"
     else if starts "same under" then "relational"
     else if starts "schedule" then "checks-under-schedules"
     else "checks"
   in
   let cases = evidence = "sampled-cases" || evidence = "exhaustive-cases" in
+  (* only a case run under the seeded schedules sums its count over them: a world test, a
+     property and a relational test run once whatever --schedules says *)
+  let schedules = if evidence = "checks-under-schedules" then schedules else None in
   `Assoc
     [
-      ("name", `String o.display);
+      ("name", `String (report_text o.display));
       ( "test",
         `String
-          (match String.index_opt o.display '/' with
-          | Some i -> String.sub o.display 0 i
-          | None -> o.display) );
+          (report_text
+             (match String.index_opt o.display '/' with
+             | Some i -> String.sub o.display 0 i
+             | None -> o.display)) );
       ("kind", `String kind);
       ("status", `String status);
       ( "credited",
@@ -1864,14 +1885,14 @@ let report_outcome ~strict ~markers ~kind ?schedules (o : outcome) : Yojson.Safe
       ("cached", `Bool o.cached);
       ("unfinished", strings reasons);
       ("unresolved", strings markers);
-      ("detail", match o.note with Some n -> `String n | None -> `Null);
+      ("detail", match o.note with Some n -> `String (report_text n) | None -> `Null);
       ( "failures",
         match o.verdict with
         | Some (Fail { soft; hard }) ->
             `Assoc
               [
                 ("checks", strings soft);
-                ("error", match hard with Some h -> `String h | None -> `Null);
+                ("error", match hard with Some h -> `String (report_text h) | None -> `Null);
               ]
         | _ -> `Null );
     ]
@@ -1880,8 +1901,8 @@ let report_outcome ~strict ~markers ~kind ?schedules (o : outcome) : Yojson.Safe
 let report_incomplete ~kind ~name reason : Yojson.Safe.t =
   `Assoc
     [
-      ("name", `String name);
-      ("test", `String name);
+      ("name", `String (report_text name));
+      ("test", `String (report_text name));
       ("kind", `String kind);
       ("status", `String "incomplete");
       ("credited", `Bool false);
@@ -1893,7 +1914,7 @@ let report_incomplete ~kind ~name reason : Yojson.Safe.t =
       ("cached", `Bool false);
       ("unfinished", `List []);
       ("unresolved", `List []);
-      ("detail", `String reason);
+      ("detail", `String (report_text reason));
       ("failures", `Null);
     ]
 

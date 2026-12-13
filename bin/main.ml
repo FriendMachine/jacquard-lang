@@ -3088,9 +3088,7 @@ let scaffold_cmd files prelude =
               (* what each name is bound to once FILE is loaded: a Case calls by name, so only
                  the bound definition, effect and type are the ones it would exercise *)
               let bound name kind =
-                Option.map
-                  (fun (e : Resolve.entry) -> e.hash)
-                  (Store.lookup_kind store name kind)
+                Option.map (fun (e : Resolve.entry) -> e.hash) (Store.lookup_kind store name kind)
               in
               let entries =
                 List.concat_map
@@ -3104,7 +3102,9 @@ let scaffold_cmd files prelude =
                               scheme;
                               signature = Check.show_scheme cctx scheme;
                               current =
-                                (match (bound name Resolve.KTerm, List.assoc_opt name ids.named) with
+                                (match
+                                   (bound name Resolve.KTerm, List.assoc_opt name ids.named)
+                                 with
                                 | Some b, Some h -> Hash.equal b h
                                 | _ -> false);
                             })

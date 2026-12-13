@@ -1392,7 +1392,17 @@ let rec run_value ctx ~test_run ~prop_mode ~schedule_plan ~suite_seed ~member ~s
 
 (* the discovered test's caps not attributed to one of its cases fail all its passing outcomes;
    any cap at all keeps the test out of the cache *)
-let taint_capped ctx ~caps_before ~attributed_before outcomes =
+let taint_capped ctx ~caps_before ~empties_before ~attributed_before outcomes =
+  (* TEST.9: an exploration that completed nothing while the test's value was being built (a
+     `let` around its cases) belongs to no case; every outcome of the test answers for it *)
+  let outcomes =
+    let unclaimed =
+      Eval.empty_explorations ctx - empties_before
+      - List.fold_left (fun sum o -> sum + o.empty) 0 outcomes
+    in
+    if unclaimed <= 0 then outcomes
+    else List.map (fun o -> { o with empty = o.empty + unclaimed }) outcomes
+  in
   let caps = Eval.capped_explorations ctx - caps_before in
   let unattributed = caps - (!attributed_caps - attributed_before) in
   let outcomes =
@@ -1411,6 +1421,7 @@ let taint_capped ctx ~caps_before ~attributed_before outcomes =
 let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~suite_seed ~cache_dir
     ~(granted : Hash.t list) (d : discovered) : (outcome list, string) result =
   let caps_before = Eval.capped_explorations ctx and attributed_before = !attributed_caps in
+  let empties_before = Eval.empty_explorations ctx in
   match d with
   | Hermetic (name, h) -> (
       match value_of ctx h with
@@ -1474,7 +1485,7 @@ let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~s
               | Error e -> Error e
               | Ok outcomes ->
                   let outcomes, tainted =
-                    taint_capped ctx ~caps_before ~attributed_before outcomes
+                    taint_capped ctx ~caps_before ~empties_before ~attributed_before outcomes
                   in
                   (* every EXECUTED outcome caches, display and note included, keyed by
                      this test's member hash (a group hash Merkle-covers its members) *)
@@ -1536,7 +1547,7 @@ let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~s
                   | Error error -> Error error
                   | Ok outcomes ->
                       let outcomes, tainted =
-                        taint_capped ctx ~caps_before ~attributed_before outcomes
+                        taint_capped ctx ~caps_before ~empties_before ~attributed_before outcomes
                       in
                       if
                         (not tainted) && outcomes <> []
@@ -1583,7 +1594,8 @@ let run_discovered ctx (cctx : Check.ctx) ~test_run ~prop_mode ~schedule_plan ~s
           (Result.map_error Runtime_err.to_string (value_of ctx h))
           (fun v ->
             Result.map
-              (fun outcomes -> fst (taint_capped ctx ~caps_before ~attributed_before outcomes))
+              (fun outcomes ->
+                fst (taint_capped ctx ~caps_before ~empties_before ~attributed_before outcomes))
               (run_value ctx ~test_run ~prop_mode ~schedule_plan:Default_schedule ~suite_seed
                  ~member:h ~schedule_path:[] ~structural_path:[ 0 ] ~display:name v))
 

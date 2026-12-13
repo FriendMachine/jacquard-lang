@@ -254,6 +254,28 @@ the same test does not hide it.
   $ grep -c "^UNFINISHED" nosamples.out
   3
 
+An exploration that runs while the test's value is built belongs to every case of it.
+
+  $ cat > built.jac <<'EOF'
+  > built = {
+  >   let runs = explore.all(fn () -> explore.branch("s", []))
+  >   Group("built", [
+  >     Case("first", fn () -> check.true(list.all?(runs, fn (r) -> False), "vacuous")),
+  >     Case("second", fn () -> check.true(list.all?(runs, fn (r) -> False), "vacuous")),
+  >   ])
+  > }
+  > EOF
+  $ jacquard test --strict --cache-dir built-cache built.jac; echo "exit:$?"
+  UNFINISHED built/built/first: 1 of its explorations completed no execution
+  UNFINISHED built/built/second: 1 of its explorations completed no execution
+  0 passed, 0 failed, 0 skipped, 0 refused, 2 unfinished
+  cache: 0 hit, 2 ran
+  exit:1
+  $ jacquard test --strict --cache-dir built-cache built.jac > built-cached.out; echo "exit:$?"
+  exit:1
+  $ grep -c "UNFINISHED.*cached" built-cached.out
+  2
+
 A strict run in which every test is refused ran nothing.
 
   $ cat > world.jac <<'EOF'

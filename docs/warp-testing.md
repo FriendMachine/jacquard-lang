@@ -457,8 +457,9 @@ yourself is your value, never a placeholder, and so is a helper of your own such
 carries a text that makes its identity its own.
 
 Whether a test is unfinished is never stored. It is recomputed on every run from the test's
-definition, so the result cache needs no new field and an entry written by an older build or
-by an ordinary run cannot grant a strict pass. Replacing a marker changes the test's identity,
+definition, so marker status is never cached and an entry written by an ordinary run cannot
+grant a strict pass. (The cache does record, per outcome, how many explorations completed
+nothing; entries from builds before `warp-v8` are not reused.) Replacing a marker changes the test's identity,
 which makes its cached result stale in the usual way. The three markers are prelude
 definitions: adding them changed the prelude's identity once, and the pins of projects that
 record it were refreshed.
@@ -479,7 +480,10 @@ PASS twice-explored/twice on every outcome (TODO: state the property) (1 check, 
   `Case`;
 - ran an exploration that completed no execution (every path was pruned). Each exploration
   is judged on its own: one that completed nothing is not hidden by another in the same test
-  that completed something.
+  that completed something. One that ran while the test's own value was being built (a
+  `let` around its cases) counts against every case of that test. A top-level value is
+  computed once in a run, so an empty exploration inside a value that several tests read
+  counts against the first test that reads it, as its executions do.
 
 Markers are looked for per top-level test: the cases of one `Group` share its definition, so
 one marker anywhere in the group makes each of its cases unfinished.

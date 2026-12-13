@@ -1809,7 +1809,11 @@ let outcome_status (o : outcome) =
 let strict_reason_codes ~markers (o : outcome) =
   (match markers with [] -> [] | _ -> [ "scaffold-marker" ])
   @ (match o.verdict with Some NoChecks -> [ "no-checks" ] | _ -> [])
-  @ match o.explored with Some (0, _) -> [ "no-completed-execution" ] | _ -> []
+  @
+  match (o.explored, o.empty) with
+  | Some (0, _), _ -> [ "no-completed-execution" ]
+  | _, n when n > 0 -> [ "no-completed-execution" ]
+  | _ -> []
 
 (** [report_outcome ~strict ~markers ~kind ?schedules o] is one entry of the report's [tests] list.
     [unfinished] and [unresolved] are computed whether or not the run is strict; [credited] says
@@ -1855,6 +1859,8 @@ let report_outcome ~strict ~markers ~kind ?schedules (o : outcome) : Yojson.Safe
         | _ -> `Null );
       ("cases", match o.verdict with Some (Pass n) when cases -> `Int n | _ -> `Null);
       ("exploration", exploration_json ?schedules o.explored);
+      ( "empty_exploration",
+        `Bool (o.empty > 0 || match o.explored with Some (0, _) -> true | _ -> false) );
       ("cached", `Bool o.cached);
       ("unfinished", strings reasons);
       ("unresolved", strings markers);
@@ -1883,6 +1889,7 @@ let report_incomplete ~kind ~name reason : Yojson.Safe.t =
       ("checks", `Null);
       ("cases", `Null);
       ("exploration", `Null);
+      ("empty_exploration", `Bool false);
       ("cached", `Bool false);
       ("unfinished", `List []);
       ("unresolved", `List []);

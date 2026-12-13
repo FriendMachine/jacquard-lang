@@ -101,6 +101,7 @@ the closing line; `exit` follows from the rest.
           "counts": "completed-executions",
           "schedules": null
         },
+        "empty_exploration": false,
         "cached": false,
         "unfinished": [],
         "unresolved": [],
@@ -122,6 +123,7 @@ the closing line; `exit` follows from the rest.
           "counts": "completed-executions",
           "schedules": null
         },
+        "empty_exploration": false,
         "cached": false,
         "unfinished": [],
         "unresolved": [],
@@ -143,6 +145,7 @@ the closing line; `exit` follows from the rest.
           "counts": "completed-executions",
           "schedules": null
         },
+        "empty_exploration": false,
         "cached": false,
         "unfinished": [],
         "unresolved": [],
@@ -164,6 +167,7 @@ the closing line; `exit` follows from the rest.
           "counts": "completed-executions",
           "schedules": null
         },
+        "empty_exploration": true,
         "cached": false,
         "unfinished": [ "scaffold-marker", "no-completed-execution" ],
         "unresolved": [ "scaffold.todo-outcomes", "scaffold.todo-property" ],
@@ -185,6 +189,7 @@ the closing line; `exit` follows from the rest.
           "counts": "completed-executions",
           "schedules": null
         },
+        "empty_exploration": false,
         "cached": false,
         "unfinished": [],
         "unresolved": [],
@@ -204,6 +209,7 @@ the closing line; `exit` follows from the rest.
         "checks": 1,
         "cases": null,
         "exploration": null,
+        "empty_exploration": false,
         "cached": false,
         "unfinished": [],
         "unresolved": [],
@@ -220,6 +226,7 @@ the closing line; `exit` follows from the rest.
         "checks": 0,
         "cases": null,
         "exploration": null,
+        "empty_exploration": false,
         "cached": false,
         "unfinished": [ "no-checks" ],
         "unresolved": [],
@@ -241,6 +248,7 @@ the closing line; `exit` follows from the rest.
           "counts": "completed-executions",
           "schedules": null
         },
+        "empty_exploration": false,
         "cached": false,
         "unfinished": [],
         "unresolved": [],
@@ -262,6 +270,7 @@ the closing line; `exit` follows from the rest.
           "counts": "completed-executions",
           "schedules": null
         },
+        "empty_exploration": false,
         "cached": false,
         "unfinished": [],
         "unresolved": [],
@@ -286,6 +295,7 @@ the closing line; `exit` follows from the rest.
           "counts": "completed-executions",
           "schedules": null
         },
+        "empty_exploration": true,
         "cached": false,
         "unfinished": [ "no-completed-execution" ],
         "unresolved": [],
@@ -370,59 +380,59 @@ limit is run again.
   >       "cached": true,
   >     "cache_hits": 9,
   >     "ran": 1
-  27c27
+  28c28
   <       "cached": false,
   ---
   >       "cached": true,
-  48c48
+  50c50
   <       "cached": false,
   ---
   >       "cached": true,
-  69c69
+  72c72
   <       "cached": false,
   ---
   >       "cached": true,
-  90c90
+  94c94
   <       "cached": false,
   ---
   >       "cached": true,
-  130c130
+  136c136
   <       "cached": false,
   ---
   >       "cached": true,
-  146c146
+  153c153
   <       "cached": false,
   ---
   >       "cached": true,
-  167c167
+  175c175
   <       "cached": false,
   ---
   >       "cached": true,
-  188c188
+  197c197
   <       "cached": false,
   ---
   >       "cached": true,
-  212c212
+  222c222
   <       "cached": false,
   ---
   >       "cached": true,
-  226,227c226,227
+  236,237c236,237
   <     "cache_hits": 0,
   <     "ran": 10
   ---
   >     "cache_hits": 9,
   >     "ran": 1
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/main.sh: 2: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/main.sh: 3: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/main.sh: 4: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/main.sh: 5: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/main.sh: 6: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/main.sh: 7: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/main.sh: 8: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/main.sh: 9: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/main.sh: 10: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/main.sh: 11: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/12.sh: cache_hits:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/main.sh: 12: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_feb9e2_.cram.sh/12.sh: ran:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 2: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 3: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 4: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 5: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 6: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 7: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 8: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 9: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 10: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cached:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 11: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: cache_hits:: not found
+  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/main.sh: 12: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_b45674_.cram.sh/12.sh: ran:: not found
   [127]
   $ grep -c '"cached": true' warm.json
   9

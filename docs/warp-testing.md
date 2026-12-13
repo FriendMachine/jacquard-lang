@@ -514,6 +514,7 @@ the same on every run.
                "evidence": "checks", "checks": 1, "cases": null,
                "exploration": { "executions": 9, "complete": true,
                                 "counts": "completed-executions", "schedules": null },
+               "empty_exploration": false,
                "cached": false, "unfinished": [], "unresolved": [],
                "detail": null, "failures": null } ],
   "totals": { "passed": 1, "failed": 0, "skipped": 0, "refused": 0, "incomplete": 0,
@@ -532,6 +533,7 @@ One entry of `tests` per verdict the run prints, in the same order:
 | `evidence` | what a passing count counts: `checks`, `checks-under-schedules`, `sampled-cases` (a `Prop` under sampling), `exhaustive-cases` (a `Prop` verified over its whole domain) or `relational` |
 | `checks`, `cases` | the number of checks, or of property cases; `null` where the other applies or the test did not pass |
 | `exploration` | `null` when the test reported no exploration, which is not zero executions. Otherwise `executions` (completed executions, summed over the test's explorations, nested ones included), `complete` (false when an exploration stopped at its limit), and `counts`: `completed-executions`, or `completed-executions-summed-over-schedules` with the number of `schedules`, which is a sum over runs and not a number of distinct executions |
+| `empty_exploration` | whether an exploration the test ran or relies on (through a value it reads) completed no execution, even when `executions` is above zero because another exploration completed some |
 | `cached` | whether the verdict was read from the cache; a cached entry otherwise equals the fresh one |
 | `unfinished` | why a strict run would not credit the entry: `scaffold-marker`, `no-checks`, `no-completed-execution`. Filled in whether or not the run is strict |
 | `unresolved` | the scaffold markers the test's definition still reaches |
@@ -541,8 +543,10 @@ One entry of `tests` per verdict the run prints, in the same order:
 `totals` are the numbers of the closing line (`unfinished` counts only under `--strict`).
 `capped_explorations` is the number of explorations that stopped at their limit during this
 suite, caught or not. `exit` is the process's exit status and follows from the rest: 1 for a
-failure, a capped exploration, or under `--strict` an unfinished entry or no discovered test;
-2 for an incomplete test; otherwise 0.
+failure, a capped exploration, or under `--strict` an unfinished entry or a run in which no
+test reached a verdict (`passed`, `failed`, `incomplete` and `unfinished` are all zero);
+2 for an incomplete test; otherwise 0. A test that yields no case has one entry under its own
+name with status `no-checks`.
 
 Version 1 reports what the runner records. It does not report an exploration's limit, how many
 paths were pruned, a count per exploration when a test runs several, or the path of the failing

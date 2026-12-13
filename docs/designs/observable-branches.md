@@ -66,9 +66,12 @@ between the entry call and that model:
 
 - **What is an event.** A modeled operation performed inside the entry call that reaches the
   model's handler produces one `call` event: the operation's identity, its arguments, and its
-  **response**, which is the value the model resumes that execution with. If the model's
-  clause finishes without resuming, the response is `abandoned`, the entry call never returns,
-  and the execution's leaf is `stopped` with the clause's value (§6).
+  **response**, which is the value the call's continuation is invoked with, whenever in the
+  execution that happens. A model that threads state returns a function from its clause and
+  invokes the continuation later; that is a response like any other. A call is **pending**
+  from the moment it reaches the model until its continuation is invoked. If the execution
+  ends with a call still pending, that call's response is `abandoned`, the entry call never
+  returned, and the leaf is `stopped` (§6).
 - **What is not an event.** An operation the program handles itself, inside the entry call,
   never reaches the boundary and is not observed: it is the program's internal structure.
   Operations the model performs to do its job (`explore.branch`, its own state) are not
@@ -115,13 +118,17 @@ Three rules make choice identities mean the same thing in both trees:
 
 1. **Same outcomes.** Wherever a choice identity appears, in either tree, its outcome list
    renders the same. Otherwise the choice is **conflicted**.
-2. **Same question.** In a pair of executions, a choice identity both made must have been
-   made while the model was answering the same call: the same operation identity and the same
-   policy-compared arguments (or outside any call in both). Otherwise the pair is
-   **ambiguous**. This check uses every argument, whatever the policy says: the arguments are
-   compared in memory, an excluded one is still never recorded, and the report names only the
-   choice identity and the operation. An argument that cannot be compared (`unsupported`)
-   makes the pair `inconclusive reason=unsupported`. Without this, a policy that hides an
+2. **Same question.** A choice belongs to the most recent call that is pending when it is
+   made, or to no call when none is pending. In a pair of executions, a choice identity both
+   made must belong to the same call in both: the same operation identity and the same
+   arguments, or no call in both. The two calls **certainly differ** when the operation
+   identities differ or some argument is supported data in both and renders differently; the
+   pair is then **ambiguous**. When nothing certainly differs and some argument is
+   `unsupported`, the pair is `inconclusive reason=unsupported`. This check uses every
+   argument in full, whatever the policy and its byte limit say: the arguments are compared in
+   memory, an excluded one is still never recorded, and the report names only the choice
+   identity and the operation, so an `ambiguous` verdict tells a reader that some argument
+   differed and nothing more. Without this, a policy that hides an
    account key would also hide a version that charges the wrong account (§10). An argument
    that differs between versions by design (a request id) is declared in the request,
    `question operation=<identity> skip=<position>`, and every rendering of the result lists
@@ -159,9 +166,12 @@ A leaf is one of:
 | leaf | meaning |
 |---|---|
 | `returned` | the entry call returned: the execution has a terminal value |
-| `stopped` | a model clause ended the execution without resuming; the leaf carries that clause's value |
+| `stopped` | the execution ended with a call pending: the model never answered it. The leaf has no terminal value; its trace ends in the `abandoned` call |
 | `failed code=C` | the execution ended in a runtime failure |
 | `excluded` | the model reached a choice with an empty outcome list: it rules this situation out |
+
+An execution that fails or is excluded while a call is pending is `failed` or `excluded`:
+`stopped` is only an execution that ended normally without answering.
 
 A tree is `complete`, or stopped by a limit (§7) and then lists only the executions it
 finished.
@@ -172,8 +182,10 @@ element: operation identity, compared arguments, compared response. A review may
 grouped by the rendering of that argument (events of operations with no such line form one
 further group), order is compared inside each group, and order between groups is ignored. As
 in `review run`, the terminal value is compared before the events, so a pair whose value and
-events both differ has kind `decision`. Two `stopped` leaves compare their clause values as
-terminal values; a `stopped` leaf and a `returned` leaf differ in value.
+events both differ has kind `decision`. Two `stopped` leaves have no values to compare and are
+judged on their traces alone; a `stopped` leaf and a `returned` leaf certainly differ in
+value, and `allow value` does not apply to them. What the model's handler evaluates to is the
+model's bookkeeping in every case (§3).
 
 Fields are compared as OBS.1 compares them (`docs/observation-policies.md` §4): two fields
 *certainly differ* when their recorded bytes differ, including two truncated fields whose kept
@@ -202,17 +214,17 @@ that used it, so an exception that no pair needed is visible.
 | pair | verdict |
 |---|---|
 | a conflicted choice in either execution | `inconclusive reason=conflict` |
-| a shared choice answers different calls | `unmatched reason=ambiguous` |
+| a shared choice belongs to calls that certainly differ | `unmatched reason=ambiguous` |
 | both `excluded` | `excluded` |
 | exactly one `excluded` | `unmatched reason=excluded-one-side` |
 | both `failed` | `failed` |
 | exactly one `failed` | `differ kind=failure` |
-| a same-question argument is `unsupported` | `inconclusive reason=unsupported` |
+| a shared choice's calls do not certainly differ, and an argument is `unsupported` | `inconclusive reason=unsupported` |
 | values and traces equal, nothing undecided | `agree` |
-| every difference is covered by declared exceptions, nothing undecided | `allowed` |
+| every certain difference is covered by declared exceptions, nothing undecided | `allowed` |
 | values certainly differ, beyond the exceptions | `differ kind=decision` |
 | traces certainly differ, beyond the exceptions | `differ kind=effect` |
-| otherwise: nothing certainly differs and a comparison is undecided | `inconclusive reason=unsupported` |
+| otherwise: nothing certainly differs beyond the exceptions, and a comparison is undecided | `inconclusive reason=unsupported` |
 
 `pairs = agree + allowed + differ + failed + excluded + unmatched + inconclusive` always
 holds, and each tree's executions are counted separately, by leaf kind. No row counts toward
@@ -234,7 +246,9 @@ agreement except `agree`.
 - **Case status.** `complete` when both trees are complete and `covered` is 1; `incomplete`
   when a tree is capped or the pair limit was reached; `inconclusive` when shares do not sum
   to 1 over complete trees or a tree has an unidentified branch; `sampled` when conditions
-  were sampled. Cases after a version's fuel runs out are counted `unrun`, as in `review run`.
+  were sampled. When several apply, the first of `inconclusive`, `incomplete`, `sampled`
+  wins. A case with a conflicted choice is `inconclusive` and reports no `covered` sum, since
+  the conflicted choice has no one outcome count. Cases after a version's fuel runs out are counted `unrun`, as in `review run`.
 - **Review status and exit** follow `review run`: status `failed` when any execution failed,
   otherwise `sampled`, `exhaustive-incomplete` or `exhaustive-complete`; exit 0 only when
   every case is complete (or sampled, under the rule `review run` applies to a sampled domain)

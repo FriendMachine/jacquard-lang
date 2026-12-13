@@ -368,72 +368,13 @@ limit is run again.
   exit:1
   $ jacquard test --cache-dir cache --seed 1 --report warm.json pay.jac > warm.out; echo "exit:$?"
   exit:1
-  $ diff cold.json warm.json
-  >       "cached": true,
-  >       "cached": true,
-  >       "cached": true,
-  >       "cached": true,
-  >       "cached": true,
-  >       "cached": true,
-  >       "cached": true,
-  >       "cached": true,
-  >       "cached": true,
-  >     "cache_hits": 9,
-  >     "ran": 1
-  28c28
-  <       "cached": false,
-  ---
-  >       "cached": true,
-  50c50
-  <       "cached": false,
-  ---
-  >       "cached": true,
-  72c72
-  <       "cached": false,
-  ---
-  >       "cached": true,
-  94c94
-  <       "cached": false,
-  ---
-  >       "cached": true,
-  136c136
-  <       "cached": false,
-  ---
-  >       "cached": true,
-  153c153
-  <       "cached": false,
-  ---
-  >       "cached": true,
-  175c175
-  <       "cached": false,
-  ---
-  >       "cached": true,
-  197c197
-  <       "cached": false,
-  ---
-  >       "cached": true,
-  222c222
-  <       "cached": false,
-  ---
-  >       "cached": true,
-  236,237c236,237
-  <     "cache_hits": 0,
-  <     "ran": 10
-  ---
-  >     "cache_hits": 9,
-  >     "ran": 1
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 2: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 3: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 4: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 5: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 6: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 7: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 8: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 9: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 10: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cached:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 11: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: cache_hits:: not found
-  /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/main.sh: 12: /home/josh/dev/friendmachine/research/jacquard/jacquard-lang/.scratch/worktrees/t325/.scratch/tmp/dune_cram_459ef0_.cram.sh/12.sh: ran:: not found
-  [127]
+  $ grep -v '"cached"\|"cache_hits"\|"ran"' cold.json > cold.rest
+  $ grep -v '"cached"\|"cache_hits"\|"ran"' warm.json > warm.rest
+  $ cmp cold.rest warm.rest && echo "same evidence"
+  same evidence
+  $ grep '"cache_hits"\|"ran"' warm.json
+      "cache_hits": 9,
+      "ran": 1
   $ grep -c '"cached": true' warm.json
   9
 

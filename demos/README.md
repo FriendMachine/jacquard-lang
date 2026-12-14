@@ -112,6 +112,8 @@ Directory: `worlds/`
 - `commit/`: a reusable stateful model of a remote commit whose reply can be
   lost (accepted, rejected, timed out before or after it applied), shared by two
   unrelated callers; run its tests with `sh worlds/commit/run.sh`.
+- `replay/`: `along.jac`, a small handler that reruns one recorded path through
+  a model, for replaying the failing path of an exploring test.
 
 ## Tooling
 

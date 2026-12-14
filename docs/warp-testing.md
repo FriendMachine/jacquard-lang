@@ -777,6 +777,36 @@ copied as printed. The `exploration` object is the count schema other reports ar
 (`Warp.exploration_json`); the behavior review report (format 1) is read back byte for byte and is
 unchanged. Evidence: `test/cli/test-report.t`.
 
+### Replaying one failing path
+
+A failed exploring check names its path, for example `on path [pay:k=2,pay:k=0]`: each label
+is a choice site and the index of the outcome taken. `demos/worlds/replay/along.jac` reruns
+exactly that path. `along(path, world)` is the same model answering each `explore.branch` with
+the recorded outcome, in order, so `explore.traced(along(path, world), body)` gives one run and
+explores nothing else; `on-path(runs)` hands that run to `trace.check` and the other trace
+questions:
+
+```
+replayed = Case("hasty, down the failing path", fn () ->
+  trace.check(
+    on-path(explore.traced(along([("pay:k", 2), ("pay:k", 0)], fn (b) -> service(b)),
+                           fn () -> hasty("k", 5))),
+    "lookup before paying again", checked))
+```
+
+The k-th choice the run meets must be the k-th recorded one. When the code or the model has
+changed so that it is not (another choice, a choice the record does not have, an outcome no
+longer offered, a run that ends first), `on-path` fails with the number of choices made and
+the reason, and the property is not judged. A run that fails before the world returns
+is treated the same way, since it cannot show that it made every recorded choice. A corrected
+caller usually leaves the buggy path this way. The lasting regression for a failed property is the exploring test itself, which
+asks the property of every path; the replay is for working on one counterexample. The choices
+are answered inside the model, so the replayed run's own `trace.path` is empty.
+
+`jacquard review branches --replay` does the same for a witness of a branch review, checks the
+identities of everything it reruns, and can export the replay as a Case
+(`docs/behavior-review.md` §10.1).
+
 ## 7. The cache, and what CI stops doing
 
 Hashing is Merkle-transitive: a definition's hash covers the hashes it references,

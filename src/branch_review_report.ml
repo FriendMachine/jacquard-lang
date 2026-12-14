@@ -271,7 +271,7 @@ let product ~limit sizes =
       | _ -> None)
     (Some 1) sizes
 
-let run options =
+let run_cases ?intercept options =
   let* () =
     if options.fuel < 1 then refuse ~code:"E1015" "--fuel must be positive, got %d" options.fuel
     else if options.max_executions < 1 || options.max_events < 1 || options.max_pairs < 1 then
@@ -481,9 +481,7 @@ let run options =
         }
       in
       let record outcome = each (number + 1) ({ number; shown; request; outcome } :: found) in
-      (* once a version's fuel is spent, the cases after it are not run *)
-      if !(old_version.left) <= 0 || !(new_version.left) <= 0 then record Unrun
-      else
+      let both_subjects () =
         let* old_subject = subject old_version old_driver old_world old_domains indices in
         let* new_subject =
           match old_subject with
@@ -491,20 +489,46 @@ let run options =
           | Some _ -> subject new_version new_driver new_world new_domains indices
         in
         match (old_subject, new_subject) with
-        | Some old_subject, Some new_subject -> (
-            match
-              R.run_metered request ~old_fuel:!(old_version.left) ~new_fuel:!(new_version.left)
-                ~old_subject ~new_subject
-            with
-            | Ok (case, old_used, new_used) ->
-                old_version.left := !(old_version.left) - old_used;
-                new_version.left := !(new_version.left) - new_used;
-                record (Ran case)
-            | Error R.Model_differs -> refuse ~code:"E1012" "the model differs between the versions"
-            | Error (R.Not_explorable (side, error)) ->
-                refuse ~code:"E1012" "the %s version's case %d could not be explored: %s"
-                  (R.side_name side) number (runtime_cause error))
-        | _ -> record Unrun
+        | Some old_subject, Some new_subject -> Ok (Some (old_subject, new_subject))
+        | _ -> Ok None
+      in
+      match intercept with
+      | Some intercept ->
+          (* a replay: the caller takes the one case it wants and nothing is compared here *)
+          let* () =
+            intercept ~number ~request ~shown
+              ~arguments:(pick (fun (value, _, _) -> value))
+              ~subjects:both_subjects
+          in
+          record Unrun
+      | None -> (
+          if
+            (* once a version's fuel is spent, the cases after it are not run *)
+            !(old_version.left) <= 0 || !(new_version.left) <= 0
+          then record Unrun
+          else
+            let* old_subject = subject old_version old_driver old_world old_domains indices in
+            let* new_subject =
+              match old_subject with
+              | None -> Ok None
+              | Some _ -> subject new_version new_driver new_world new_domains indices
+            in
+            match (old_subject, new_subject) with
+            | Some old_subject, Some new_subject -> (
+                match
+                  R.run_metered request ~old_fuel:!(old_version.left) ~new_fuel:!(new_version.left)
+                    ~old_subject ~new_subject
+                with
+                | Ok (case, old_used, new_used) ->
+                    old_version.left := !(old_version.left) - old_used;
+                    new_version.left := !(new_version.left) - new_used;
+                    record (Ran case)
+                | Error R.Model_differs ->
+                    refuse ~code:"E1012" "the model differs between the versions"
+                | Error (R.Not_explorable (side, error)) ->
+                    refuse ~code:"E1012" "the %s version's case %d could not be explored: %s"
+                      (R.side_name side) number (runtime_cause error))
+            | _ -> record Unrun)
   in
   let* cases = each 0 [] in
   Ok
@@ -520,6 +544,8 @@ let run options =
       old_used = options.fuel - max 0 !(old_version.left);
       new_used = options.fuel - max 0 !(new_version.left);
     }
+
+let run options = run_cases options
 
 let ran review =
   List.filter_map
@@ -805,3 +831,713 @@ let render review =
          unmatched or inconclusive, %d case(s) not complete, %d not run"
         open_ unfinished not_run);
   Buffer.contents buffer
+
+(* ---------- saved reports: replay and export (REV.6) ---------- *)
+
+exception Malformed of string
+
+type recorded_side = { path : (string * int * int) list; run : string }
+
+type recorded_witness = {
+  witness_old : int;
+  witness_new : int;
+  witness_verdict : string;
+  recorded_old : recorded_side;
+  recorded_new : recorded_side;
+}
+
+type recorded_case = {
+  recorded_request : string;
+  recorded_identity : string;
+  unrun : bool;
+  witnesses : recorded_witness list;
+}
+
+(* Reads exactly what {!serialize} writes, in order; anything else is [Malformed]. The trees are
+   skipped by their declared lengths: a replay reruns the witness, it does not trust them. *)
+let read_report bytes =
+  let position = ref 0 in
+  let length = String.length bytes in
+  let fail what = raise (Malformed what) in
+  let peek () =
+    if !position >= length then None
+    else
+      match String.index_from_opt bytes !position '\n' with
+      | Some stop -> Some (String.sub bytes !position (stop - !position))
+      | None -> None
+  in
+  let line () =
+    match peek () with
+    | Some text ->
+        position := !position + String.length text + 1;
+        text
+    | None -> fail "the report ends early"
+  in
+  let prefixed prefix text =
+    String.length text >= String.length prefix
+    && String.equal (String.sub text 0 (String.length prefix)) prefix
+  in
+  let expect prefix =
+    let text = line () in
+    if prefixed prefix text then
+      String.sub text (String.length prefix) (String.length text - String.length prefix)
+    else fail (Printf.sprintf "a line that should start with `%s` does not" (String.trim prefix))
+  in
+  let number text =
+    match int_of_string_opt text with
+    | Some n when n >= 0 && String.equal (string_of_int n) text -> n
+    | _ -> fail "a number is not canonical"
+  in
+  let block size keyword =
+    if size < 0 || !position + size >= length || bytes.[!position + size] <> '\n' then
+      fail (Printf.sprintf "the %s block does not have its declared length" keyword)
+    else
+      let text = String.sub bytes !position size in
+      position := !position + size + 1;
+      text
+  in
+  let framed keyword = block (number (expect (keyword ^ " "))) keyword in
+  let next_is prefix = match peek () with Some text -> prefixed prefix text | None -> false in
+  let rec many prefix read =
+    if next_is prefix then
+      let first = read () in
+      first :: many prefix read
+    else []
+  in
+  let scan text pattern read =
+    match Scanf.sscanf_opt text pattern read with
+    | Some found -> found
+    | None ->
+        fail
+          (Printf.sprintf "the line `%s` is malformed"
+             (String.trim (List.hd (String.split_on_char ' ' text))))
+  in
+  if not (String.equal (line ()) format) then fail "it is not a branch-review-v1 report";
+  ignore (expect "sources old=");
+  ignore (framed "entry");
+  if next_is "adapter " then ignore (framed "adapter");
+  ignore (framed "model");
+  ignore (expect "identities entry-old=");
+  ignore (many "domain " (fun () -> framed "domain"));
+  ignore (many "scope " (fun () -> framed "scope"));
+  let total = number (expect "cases ") in
+  let side keyword =
+    let count = number (expect (keyword ^ "-choices ")) in
+    let path =
+      List.init count (fun _ ->
+          let site = framed "site" in
+          scan (line ()) "occurrence %d index %d%!" (fun occurrence index ->
+              (site, occurrence, index)))
+    in
+    { path; run = framed (keyword ^ "-run") }
+  in
+  let case expected =
+    if number (expect "case ") <> expected then fail "the cases are not numbered in order";
+    let recorded_request = framed "request" in
+    let recorded_identity = expect "request-identity " in
+    if next_is "status unrun" then (
+      ignore (line ());
+      { recorded_request; recorded_identity; unrun = true; witnesses = [] })
+    else (
+      ignore (expect "status ");
+      ignore (expect "covered ");
+      ignore
+        (many "conflicted " (fun () ->
+             let size = scan (line ()) "conflicted %d %d%!" (fun _ size -> size) in
+             block size "conflicted"));
+      ignore (expect "old ");
+      ignore (framed "old-tree");
+      ignore (expect "new ");
+      ignore (framed "new-tree");
+      ignore (expect "pairs ");
+      ignore (many "pair " line);
+      ignore (many "exception " line);
+      let witnesses =
+        many "witness " (fun () ->
+            let witness_old, witness_new, witness_verdict =
+              scan (line ()) "witness old=%d new=%d %[^\n]%!" (fun o n verdict -> (o, n, verdict))
+            in
+            let recorded_old = side "old" in
+            let recorded_new = side "new" in
+            { witness_old; witness_new; witness_verdict; recorded_old; recorded_new })
+      in
+      { recorded_request; recorded_identity; unrun = false; witnesses })
+  in
+  let rec cases number =
+    if number = total then []
+    else
+      let first = case number in
+      first :: cases (number + 1)
+  in
+  let cases = cases 0 in
+  ignore (expect "fuel old-used=");
+  ignore (expect "status ");
+  ignore (expect "exit ");
+  if !position <> length then fail "there is text after the exit line";
+  cases
+
+type replayed_side = {
+  execution : T.execution option;  (** the one execution the recorded choices lead to *)
+  drift : string option;  (** the first step at which the run left the record *)
+}
+
+type replay = {
+  replay_options : options;
+  replay_report : Hash.t;
+  replay_case : int;
+  replay_shown : string;
+  replay_arguments : Value.t list;
+  recorded : recorded_witness;
+  old_side : replayed_side;
+  new_side : replayed_side;
+  verdict : string option;  (** the verdict of the two replayed executions as one pair *)
+}
+
+let cannot_replay fmt =
+  Printf.ksprintf (fun cause -> Error [ Behavior_review.diagnostic ~code:"E1018" cause ]) fmt
+
+let prefixed_line prefix lines =
+  List.find_opt
+    (fun text ->
+      String.length text >= String.length prefix
+      && String.equal (String.sub text 0 (String.length prefix)) prefix)
+    lines
+
+(* the budgets and the mode a report was made under are part of its request, not of the flags *)
+let recorded_budgets options request =
+  let lines = String.split_on_char '\n' request in
+  let* max_executions, max_events, max_pairs =
+    match
+      Option.bind (prefixed_line "limits " lines) (fun text ->
+          Scanf.sscanf_opt text "limits executions=%d events=%d bytes=%d pairs=%d%!"
+            (fun executions events _ pairs -> (executions, events, pairs)))
+    with
+    | Some limits -> Ok limits
+    | None -> cannot_replay "the report's request has no limits line this version can read"
+  in
+  let* fuel =
+    match
+      Option.bind (prefixed_line "budget " lines) (fun text ->
+          Scanf.sscanf_opt text "budget fuel-model=%s fuel=%d%!" (fun _ fuel -> fuel))
+    with
+    | Some fuel -> Ok fuel
+    | None -> cannot_replay "the report's request has no budget line this version can read"
+  in
+  let* sample =
+    match prefixed_line "conditions " lines with
+    | Some "conditions exhaustive" -> Ok None
+    | Some text -> (
+        match
+          Scanf.sscanf_opt text "conditions sampled worlds=%d seed=%d%!" (fun worlds seed ->
+              (worlds, seed))
+        with
+        | Some sample -> Ok (Some sample)
+        | None ->
+            cannot_replay "the report's request has a conditions line this version cannot read")
+    | None -> cannot_replay "the report's request has no conditions line"
+  in
+  Ok { options with fuel; max_executions; max_events; max_pairs; sample }
+
+(* the first line in which [ours] differs from [recorded] *)
+let first_difference ~ours ~recorded =
+  let rec go number a b =
+    match (a, b) with
+    | x :: a, y :: b when String.equal x y -> go (number + 1) a b
+    | x :: _, _ -> Some (number, x)
+    | [], _ :: _ -> Some (number, "(nothing: it ends here)")
+    | [], [] -> None
+  in
+  go 1 (String.split_on_char '\n' ours) (String.split_on_char '\n' recorded)
+
+let clip text = if String.length text > 120 then String.sub text 0 120 ^ "..." else text
+
+(* Only the recorded choices are taken, in the order they were recorded: the k-th choice the run
+   meets must be the k-th recorded one. Nothing is searched. The first step that departs is kept
+   in [drift]. *)
+let scripted path drift : T.chooser =
+  let rest = ref path and step = ref 0 in
+  fun ~site ~occurrence ~outcomes ->
+    (* sites are the model's own text: escaped where a message shows them *)
+    let shown = Printer.escape_text in
+    let leave fmt =
+      Printf.ksprintf
+        (fun cause ->
+          let cause =
+            Printf.sprintf "at choice %d of %d, %s" (!step + 1) (List.length path) cause
+          in
+          drift := Some cause;
+          T.Refuse cause)
+        fmt
+    in
+    match !rest with
+    | [] ->
+        leave "the run met choice %s#%d, and the record has no further choice" (shown site)
+          occurrence
+    | (wanted, wanted_occurrence, _) :: _
+      when not (String.equal wanted site && wanted_occurrence = occurrence) ->
+        leave "the record chose at %s#%d, and the run met %s#%d" (shown wanted) wanted_occurrence
+          (shown site) occurrence
+    | (_, _, index) :: _ when index >= List.length outcomes ->
+        leave "the record took outcome %d of %s#%d, which now offers %d" index (shown site)
+          occurrence (List.length outcomes)
+    | (_, _, index) :: more ->
+        rest := more;
+        incr step;
+        T.Take index
+
+let replay_side options request (recorded : recorded_side) subject =
+  let drift = ref None in
+  let outcome =
+    R.explore ~limits:request.R.limits ~chooser:(scripted recorded.path drift) ~fuel:request.R.fuel
+      subject
+  in
+  match (!drift, outcome) with
+  | Some cause, _ -> { execution = None; drift = Some cause }
+  | None, Error error -> { execution = None; drift = Some (runtime_cause error) }
+  | None, Ok ({ T.executions = [ execution ]; status = T.Complete } as tree) -> (
+      let taken = List.length execution.choices and wanted = List.length recorded.path in
+      if taken <> wanted then
+        {
+          execution = Some execution;
+          drift =
+            Some (Printf.sprintf "the run ended after %d of the %d recorded choices" taken wanted);
+        }
+      else
+        match first_difference ~ours:(T.serialize options.policy tree) ~recorded:recorded.run with
+        | None -> { execution = Some execution; drift = None }
+        | Some (line, text) ->
+            {
+              execution = Some execution;
+              drift =
+                Some
+                  (Printf.sprintf
+                     "the run made the recorded choices and its trace differs from the record at \
+                      line %d: `%s`"
+                     line (clip text));
+            })
+  | None, Ok tree ->
+      {
+        execution = None;
+        drift =
+          Some
+            (match tree.status with
+            | T.Complete ->
+                Printf.sprintf "the run gave %d executions, not one" (List.length tree.executions)
+            | T.Capped cap -> "the run stopped at the " ^ T.cap_name cap ^ " limit");
+      }
+
+let replay options ~report ~case ~witness:(witness_old, witness_new) =
+  let* cases =
+    match read_report report with
+    | cases -> Ok cases
+    | exception Malformed what -> cannot_replay "the report cannot be read: %s" what
+  in
+  let* recorded_case =
+    match if case < 0 then None else List.nth_opt cases case with
+    | Some recorded -> Ok recorded
+    | None -> cannot_replay "the report has no case %d (it declares %d)" case (List.length cases)
+  in
+  let* () =
+    if recorded_case.unrun then cannot_replay "case %d was not run: there is nothing to replay" case
+    else Ok ()
+  in
+  let* recorded =
+    match
+      List.find_opt
+        (fun w -> w.witness_old = witness_old && w.witness_new = witness_new)
+        recorded_case.witnesses
+    with
+    | Some recorded -> Ok recorded
+    | None ->
+        cannot_replay "case %d has no witness %d:%d; its witnesses (old:new) are: %s" case
+          witness_old witness_new
+          (match recorded_case.witnesses with
+          | [] -> "none"
+          | witnesses ->
+              String.concat ", "
+                (List.map (fun w -> Printf.sprintf "%d:%d" w.witness_old w.witness_new) witnesses))
+  in
+  let* options = recorded_budgets options recorded_case.recorded_request in
+  let result = ref None in
+  let intercept ~number ~request ~shown ~arguments ~subjects =
+    if number <> case then Ok ()
+    else
+      match
+        first_difference ~ours:(R.request_bytes request) ~recorded:recorded_case.recorded_request
+      with
+      | Some (line, text) ->
+          cannot_replay
+            "the files and names given do not make the request the report records: line %d of the \
+             request they make is `%s`"
+            line (clip text)
+      | None -> (
+          let* () =
+            if
+              String.equal recorded_case.recorded_identity
+                (Hash.to_hex (R.request_identity request))
+            then Ok ()
+            else cannot_replay "the report's request identity is not the identity of its request"
+          in
+          let* subjects = subjects () in
+          match subjects with
+          | None -> cannot_replay "the report's fuel allowance does not build case %d" case
+          | Some (old_subject, new_subject) ->
+              let old_side = replay_side options request recorded.recorded_old old_subject in
+              let new_side = replay_side options request recorded.recorded_new new_subject in
+              let verdict =
+                match (old_side.execution, new_side.execution) with
+                | Some old_execution, Some new_execution -> (
+                    let single execution = { T.executions = [ execution ]; status = T.Complete } in
+                    let judged =
+                      R.compare ~policy:options.policy request.R.scope
+                        ~old_tree:(single old_execution) ~new_tree:(single new_execution)
+                    in
+                    match judged.R.pairs with
+                    | [ pair ] -> Some (R.verdict_name pair.R.verdict)
+                    | _ -> None)
+                | _ -> None
+              in
+              result :=
+                Some
+                  {
+                    replay_options = options;
+                    replay_report = Hash.of_string report;
+                    replay_case = case;
+                    replay_shown = shown;
+                    replay_arguments = arguments;
+                    recorded;
+                    old_side;
+                    new_side;
+                    verdict;
+                  };
+              Ok ())
+  in
+  let* _review = run_cases ~intercept options in
+  match !result with
+  | Some replay -> Ok replay
+  | None -> cannot_replay "the files given declare no case %d" case
+
+let reproduced replay =
+  let side name (replayed : replayed_side) =
+    match replayed.drift with
+    | Some why -> Error (Printf.sprintf "the %s version: %s" name why)
+    | None -> Ok ()
+  in
+  let* () = side "old" replay.old_side in
+  let* () = side "new" replay.new_side in
+  match replay.verdict with
+  | Some verdict when String.equal verdict replay.recorded.witness_verdict -> Ok ()
+  | Some verdict ->
+      Error
+        (Printf.sprintf "the two executions are judged `%s`, and the report records `%s`" verdict
+           replay.recorded.witness_verdict)
+  | None -> Error "the two executions could not be judged as one pair"
+
+let replay_exit replay = match reproduced replay with Ok () -> 0 | Error _ -> 1
+
+let render_replay replay =
+  let buffer = Buffer.create 512 in
+  let line fmt = Printf.ksprintf (fun text -> Buffer.add_string buffer (text ^ "\n")) fmt in
+  let policy = replay.replay_options.policy in
+  line "replay of case %d (%s), witness %d:%d" replay.replay_case replay.replay_shown
+    replay.recorded.witness_old replay.recorded.witness_new;
+  let side name (replayed : replayed_side) =
+    match replayed.execution with
+    | Some execution -> line "  %s: %s" name (execution_text policy execution)
+    | None -> line "  %s: no execution" name
+  in
+  side "old" replay.old_side;
+  side "new" replay.new_side;
+  line "verdict: %s (recorded: %s)"
+    (Option.value replay.verdict ~default:"none")
+    replay.recorded.witness_verdict;
+  (match reproduced replay with
+  | Ok () -> line "reproduced: both versions made the recorded choices and gave the recorded traces"
+  | Error why -> line "not reproduced: %s" why);
+  Buffer.contents buffer
+
+(* ---------- export ---------- *)
+
+let cannot_export fmt =
+  Printf.ksprintf (fun cause -> Error [ Behavior_review.diagnostic ~code:"E1019" cause ]) fmt
+
+let text_literal text = "\"" ^ Printer.escape_text text ^ "\""
+
+(* the handler an exported Case carries with it: it answers each choice of the model with the
+   recorded outcome, in order, and reports the first step at which the run leaves the record *)
+let along_source name =
+  String.concat "\n"
+    [
+      Printf.sprintf "%s-pick(items, n) = match items {" name;
+      "  | Nil -> None";
+      Printf.sprintf "  | Cons(x, rest) -> if eq(n, 0) then Some(x) else %s-pick(rest, sub(n, 1))"
+        name;
+      "}";
+      Printf.sprintf "%s-along(path, world) = fn (entry) -> (handle world(entry) {" name;
+      "  | return value -> fn (step, rest) -> match rest {";
+      "      | Nil -> (Some(value), \"\")";
+      "      | Cons((site, _, _), _) -> (None, $\"the run ended after {text.from-int(step)} \
+       recorded choice(s); the next recorded choice was at {site}\")";
+      "    }";
+      "  | explore.branch(site, outcomes) resume k -> fn (step, rest) -> match rest {";
+      "      | Nil -> (None, $\"after {text.from-int(step)} recorded choice(s) the run met choice \
+       {site}, and the record has no further choice\")";
+      "      | Cons((wanted, index, shown), more) ->";
+      "          if text.eq?(wanted, site) then";
+      Printf.sprintf "            match %s-pick(outcomes, index) {" name;
+      "              | Some(outcome) ->";
+      "                  if text.eq?(debug.inspect(outcome), shown) then k(outcome)(add(step, 1), \
+       more)";
+      "                  else (None, $\"after {text.from-int(step)} recorded choice(s), outcome \
+       {text.from-int(index)} of choice {site} is now {debug.inspect(outcome)}, and the record \
+       took {shown}\")";
+      "              | None -> (None, $\"after {text.from-int(step)} recorded choice(s), choice \
+       {site} no longer offers outcome {text.from-int(index)}\")";
+      "            }";
+      "          else (None, $\"after {text.from-int(step)} recorded choice(s) the record chose at \
+       {wanted}, and the run met {site}\")";
+      "    }";
+      "})(0, path)";
+    ]
+
+(* the name carries the report, the witness and the pinned side: two exported files in one test
+   run are two Cases, never one replacing the other *)
+let exported_case_name replay ~expect =
+  Printf.sprintf "branch-review-r%s-case%d-old%d-new%d-as-%s"
+    (String.sub (Hash.to_hex replay.replay_report) 0 12)
+    replay.replay_case replay.recorded.witness_old replay.recorded.witness_new (R.side_name expect)
+
+let export replay ~expect =
+  let options = replay.replay_options in
+  let case = replay.replay_case in
+  let* () =
+    match reproduced replay with
+    | Ok () -> Ok ()
+    | Error why -> cannot_export "the witness does not replay as the report records: %s" why
+  in
+  let expected_side, other_side, expected_record =
+    match expect with
+    | R.Old -> (replay.old_side, replay.new_side, replay.recorded.recorded_old)
+    | R.New -> (replay.new_side, replay.old_side, replay.recorded.recorded_new)
+  in
+  let* () =
+    match Observation_policy.result options.policy with
+    | Observation_policy.Compare -> Ok ()
+    | Observation_policy.Ignore ->
+        cannot_export "the policy does not record results, so there is nothing to pin"
+  in
+  let datum what value =
+    match Observation_transcript.field_of_value options.policy value with
+    | Observation_transcript.Data data -> (
+        match B.parse_datum data with
+        | Some datum -> Ok datum
+        | None ->
+            cannot_export
+              "%s holds a value that cannot be written as source (a Real, a Hash, quoted code or \
+               an unexposed value)"
+              what)
+    | Observation_transcript.Truncated _ ->
+        cannot_export "the policy does not record %s in full, so it cannot be written" what
+    | _ ->
+        cannot_export
+          "%s holds a value that is not data (a function, or an opaque or unexposed value)" what
+  in
+  let returned (side : replayed_side) =
+    match side.execution with Some { T.leaf = T.Returned value; _ } -> Some value | _ -> None
+  in
+  let* expected =
+    match returned expected_side with
+    | Some value -> datum (Printf.sprintf "the %s version's result" (R.side_name expect)) value
+    | None ->
+        cannot_export
+          "the %s version did not return a value in this condition: only a result that was \
+           observed is pinned"
+          (R.side_name expect)
+  in
+  let pattern = B.datum_source expected in
+  let* () =
+    match returned other_side with
+    | Some value -> (
+        match Observation_transcript.field_of_value options.policy value with
+        | Observation_transcript.Data data
+          when Option.map B.datum_source (B.parse_datum data) = Some pattern ->
+            cannot_export
+              "both versions return the same value in this condition (they differ in what they ask \
+               the model): a Case that pins the result would pass on both"
+        | _ -> Ok ())
+    | None -> Ok ()
+  in
+  let* arguments =
+    List.fold_right
+      (fun (position, value) rest ->
+        let* rest = rest in
+        let* datum =
+          datum
+            (Printf.sprintf "argument %d of case %d" position case)
+            (Observation.of_value ~code:false value)
+        in
+        Ok (datum :: rest))
+      (List.mapi (fun position value -> (position, value)) replay.replay_arguments)
+      (Ok [])
+  in
+  let name = exported_case_name replay ~expect in
+  let entry =
+    Surface_name.render Surface_name.Term (Option.value options.adapter ~default:options.entry)
+  in
+  let model = Surface_name.render Surface_name.Term options.model in
+  (* each step pins the site, the position and the outcome itself, so a model that reorders or
+     changes its outcomes is drift and not a different condition under the same name. An
+     outcome is held to the rule of results and arguments: data the policy records in full.
+     Anything else (a function, an opaque value, a clipped text) has no spelling the Case could
+     compare, and the export is refused. *)
+  let* path =
+    match expected_side.execution with
+    | Some execution when List.length execution.T.choices = List.length expected_record.path ->
+        let* steps =
+          List.fold_right2
+            (fun (site, _, index) (choice : T.choice) rest ->
+              let* rest = rest in
+              let* _ =
+                datum
+                  (Printf.sprintf "the outcome taken at choice %s" (Printer.escape_text site))
+                  choice.outcome
+              in
+              Ok
+                (Printf.sprintf "(%s, %d, %s)" (text_literal site) index
+                   (text_literal (Observation.render choice.outcome))
+                :: rest))
+            expected_record.path execution.T.choices (Ok [])
+        in
+        Ok (String.concat ", " steps)
+    | _ ->
+        cannot_export "the %s version's replay did not make the recorded choices"
+          (R.side_name expect)
+  in
+  let label =
+    Printf.sprintf "%s: branch review case %d, witness %d:%d" options.entry case
+      replay.recorded.witness_old replay.recorded.witness_new
+  in
+  (* what the Case computes: "" when the replayed run returns the pinned result, else why not *)
+  let problem =
+    [
+      Printf.sprintf "match explore.traced(%s-along([%s], %s), fn () -> %s(%s)) {" name path model
+        entry
+        (String.concat ", " (List.map B.datum_source arguments));
+      Printf.sprintf
+        "    | Cons(ExploredRun(RunReturned(%s), Some((Some(_), _)), _, _), Nil) -> \"\"" pattern;
+      "    | Cons(ExploredRun(_, Some((None, why)), _, _), Nil) -> why";
+      Printf.sprintf "    | Cons(ExploredRun(RunReturned(_), _, _, _), Nil) -> %s"
+        (text_literal (options.entry ^ " returned something else in the recorded condition"));
+      Printf.sprintf "    | Cons(ExploredRun(RunFailed(code), _, _, _), Nil) -> text.join(%s, code)"
+        (text_literal (options.entry ^ " failed in the recorded condition with "));
+      "    | _ -> \"the recorded condition did not give one finished run\"";
+      "  }";
+    ]
+  in
+  let text =
+    String.concat "\n"
+      [
+        "-- Regression case exported by `jacquard review branches --replay`.";
+        Printf.sprintf "-- From case %d, witness %d:%d (%s) of branch review %s." case
+          replay.recorded.witness_old replay.recorded.witness_new replay.recorded.witness_verdict
+          (Hash.to_hex replay.replay_report);
+        Printf.sprintf
+          "-- It pins the %s version's result in the one condition that execution met; --expect %s \
+           chose that side."
+          (R.side_name expect) (R.side_name expect);
+        "-- It makes the recorded choices in order and explores nothing else. If the code or the";
+        "-- model no longer meets those choices, or offers another outcome there, it fails and";
+        "-- names the first step that differs.";
+        (* a file name is written as one quoted line: nothing in it can end the comment *)
+        Printf.sprintf "-- Run: jacquard test <the version> %S <this file>" options.cases_file;
+        along_source name;
+        name ^ " : Test";
+        Printf.sprintf "%s = Case(%s, fn () -> {" name (text_literal label);
+        "  let problem = " ^ String.concat "\n" problem;
+        "  check.true(text.eq?(problem, \"\"), problem)";
+        "})";
+        "";
+      ]
+  in
+  (* the text must check where it will run, and name the constructors the report recorded *)
+  let assembled = String.concat "\n" [ options.new_source; options.cases_source; text ] in
+  let* () =
+    match
+      B.check_source ~prelude_dir:options.prelude_dir
+        ~file:(Filename.remove_extension options.new_file ^ "+export.jac")
+        assembled
+    with
+    | Error diagnostics ->
+        Error
+          (Behavior_review.diagnostic ~code:"E1019"
+             "the exported Case does not check with the new version and the cases file; \
+              diagnostics follow"
+          :: diagnostics)
+    | Ok checked -> (
+        match B.stale_constructor checked (expected :: arguments) with
+        | Some stale ->
+            cannot_export
+              "the constructor `%s` in case %d does not name the recorded constructor in the new \
+               version"
+              stale case
+        | None -> Ok ())
+  in
+  (* and it must give the pinned result where it was pinned. The Case's own computation is run
+     once here, on the version of the pinned side: under explore.traced and its fixed limits,
+     with the Case's handler around the model, so a refusal can say why. The test runner has
+     rules of its own on top; the command runs `jacquard test` on the text before writing it *)
+  let pinned_source, pinned_file =
+    match expect with
+    | R.Old -> (options.old_source, options.old_file)
+    | R.New -> (options.new_source, options.new_file)
+  in
+  let verify_name = driver_prefix ^ "verify" in
+  let verified =
+    String.concat "\n"
+      [
+        pinned_source;
+        options.cases_source;
+        text;
+        Printf.sprintf "%s = %s\n" verify_name (String.concat "\n" problem);
+      ]
+  in
+  let* checked =
+    match
+      B.check_source ~prelude_dir:options.prelude_dir
+        ~file:(Filename.remove_extension pinned_file ^ "+verify.jac")
+        verified
+    with
+    | Ok checked -> Ok checked
+    | Error diagnostics ->
+        Error
+          (Behavior_review.diagnostic ~code:"E1019"
+             (Printf.sprintf
+                "the exported Case does not check with the %s version, whose result it pins; \
+                 diagnostics follow"
+                (R.side_name expect))
+          :: diagnostics)
+  in
+  let* _store, ctx =
+    try Frontend.open_session ~prelude_dir:options.prelude_dir ~root:checked.B.root
+    with (Sys_error _ | Unix.Unix_error _) as error -> B.store_failure error
+  in
+  let* hash =
+    match
+      Interface.find (Frontend.Checked.interface checked.B.artifact) verify_name Resolve.KTerm
+    with
+    | Some export -> Ok export.Interface.hash
+    | None -> cannot_export "the exported Case could not be run before it was written"
+  in
+  match
+    Eval.with_invocation ~coverage:false ~fuel:options.fuel ctx (fun _ -> B.run_term ctx hash)
+  with
+  | Ok (Value.VText "") -> Ok text
+  | Ok (Value.VText why) ->
+      cannot_export "run on the %s version, whose result it pins, the Case would fail: %s"
+        (R.side_name expect) why
+  | Ok _ -> cannot_export "the exported Case could not be run before it was written"
+  | Error error ->
+      cannot_export
+        "run on the %s version, whose result it pins, the Case would fail (one execution of a Case \
+         may ask its model 1000 things and record 128 MiB, and this run had the report's fuel): %s"
+        (R.side_name expect) (runtime_cause error)

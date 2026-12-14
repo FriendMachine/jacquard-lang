@@ -21,3 +21,12 @@
   (with-stdout-to
    %{target}
    (run pins_gen/gen.exe %{deps}))))
+
+(rule
+ (target lookup_examples.ml)
+ (deps
+  (glob_files ../examples/lookup/*.jac))
+ (action
+  (with-stdout-to
+   %{target}
+   (run lookup_gen/gen.exe %{deps}))))

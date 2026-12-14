@@ -5650,10 +5650,63 @@ let model_t =
     (Cmd.info "model" ~doc:"Model documents with explicit dependencies and cached results.")
     [ eval; explain ]
 
+(* --- lookup (DX.10) --- *)
+
+let lookup_cmd query example prelude =
+  let emit { Api_lookup.out; err; found } =
+    List.iter prerr_endline err;
+    flush stderr;
+    List.iter print_endline out;
+    if found then ok else exit_diags
+  in
+  match (example, query) with
+  (* `--example TOPIC` and `--example=TOPIC` both name the topic *)
+  | (Some "", Some topic | Some topic, None) when topic <> "" -> emit (Api_lookup.example topic)
+  | Some _, _ -> emit (Api_lookup.list_examples ())
+  | None, None ->
+      print_endline "jacquard lookup NAME        the signature or declaration of a prelude name";
+      print_endline "jacquard lookup PREFIX.     the names under a prefix, with signatures";
+      print_endline "jacquard lookup --example   runnable examples by topic:";
+      emit
+        (let listed = Api_lookup.list_examples () in
+         {
+           listed with
+           out = List.map (fun line -> "  " ^ line) (listed.out @ listed.err);
+           err = [];
+         })
+  | None, Some query -> (
+      match open_ctx ~prelude ~store_dir:None with
+      | Error ds -> print_diags ds
+      | Ok (store, _ctx) -> (
+          match Frontend.make_checker store with
+          | Error ds -> print_diags ds
+          | Ok checker -> emit (Api_lookup.lookup store checker query)))
+
+let lookup_t =
+  Cmd.v
+    (Cmd.info "lookup"
+       ~doc:
+         "Look up a prelude name: its checked signature or declaration (`lookup explore.branch`), \
+          the names under a prefix (`lookup explore.`), or a runnable, tested example by topic \
+          (`lookup --example`). Reads only the prelude, not your files (`check --print-sigs` \
+          prints a file's signatures); an unknown name lists the nearest ones and exits 1.")
+    Term.(
+      const lookup_cmd
+      $ Arg.(value & pos 0 (some string) None & info [] ~docv:"NAME")
+      $ Arg.(
+          value
+          & opt ~vopt:(Some "") (some string) None
+          & info [ "example" ] ~docv:"TOPIC"
+              ~doc:
+                "Print the example for TOPIC, a complete file to save and run. Without TOPIC, list \
+                 the topics.")
+      $ prelude_arg)
+
 let main =
   Cmd.group
     (Cmd.info "jacquard" ~version:Version.version ~doc:"The Jacquard language toolchain")
     [
+      lookup_t;
       run_t;
       relate_t;
       check_t;

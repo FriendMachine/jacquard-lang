@@ -17,7 +17,7 @@ A dictionary is not a function.
   $ jacquard check dict.jac > dict.out 2>&1; echo "exit:$?"
   exit:1
   $ sed -n 3p dict.out
-    Next step: `int.eq` is a dictionary that generic functions take as an argument (for example `list.contains?(xs, x, int.eq)`), not a function; compare Ints with `eq(a, b)` and Text with `text.eq?(a, b)`, and render an Int with `text.from-int(n)`
+    Next step: `int.eq` is a dictionary that generic functions take as an argument (for example `list.contains?(xs, x, int.eq)` or `list.sort(xs, int.ord)`), not a function; compare Ints with `eq(a, b)`
 
 A signature is its own line, and an arrow lists its effects.
 

@@ -153,18 +153,32 @@ let mark_recovered_construct state meta =
   state.next_hole <- id + 1;
   meta |> Meta.with_surface_form "recovery-delimiter" |> Meta.with_surface_hole (string_of_int id)
 
-let adjacent_equal state token =
-  (* error path only: find the token by identity; `==` is two `=` tokens with nothing between *)
+(* error path only: the tokens on either side of [token], found by identity *)
+let neighbours state token =
   let tokens = state.tokens in
   let rec find index =
-    if index >= Array.length tokens - 1 then false
+    if index >= Array.length tokens then (None, None)
     else if tokens.(index) == token then
-      let next = tokens.(index + 1) in
-      next.Surface_lex.token = Surface_lex.Equal
-      && next.Surface_lex.span.Span.start_pos.offset = token.Surface_lex.span.Span.end_pos.offset
+      ( (if index > 0 then Some tokens.(index - 1) else None),
+        if index + 1 < Array.length tokens then Some tokens.(index + 1) else None )
     else find (index + 1)
   in
   find 0
+
+let touches (left : Surface_lex.located) (right : Surface_lex.located) =
+  left.Surface_lex.span.Span.end_pos.offset = right.Surface_lex.span.Span.start_pos.offset
+
+(* what an `=` that is not a definition's stands for: `==` is two `=` tokens with nothing between
+   (the error may be at either), and `a!=b` is the name `a!` and then `=` *)
+let stray_equal state token =
+  let is_equal (other : Surface_lex.located) = other.Surface_lex.token = Surface_lex.Equal in
+  match neighbours state token with
+  | _, Some next when is_equal next && touches token next -> `Double
+  | Some previous, _ when is_equal previous && touches previous token -> `Double
+  | Some ({ Surface_lex.token = Surface_lex.Ident name; _ } as previous), _
+    when touches previous token && String.length name > 1 && name.[String.length name - 1] = '!' ->
+      `Bang (String.sub name 0 (String.length name - 1))
+  | _ -> `Plain
 
 let token_description state token =
   match (diagnostic_token state token).Surface_lex.token with
@@ -177,10 +191,19 @@ let token_description state token =
       (("rec" | "type" | "effect" | "once" | "multi" | "as" | "where" | "quote" | "jqd" | "try") as
        word) ->
       Printf.sprintf "the reserved word `%s`" word
-  | Surface_lex.Equal when adjacent_equal state token ->
-      (* DOC.5: `a == b` *)
-      "`=` (there is no `==` operator: to compare, write `eq(a, b)` for Ints and `text.eq?(a, b)` \
-       for Text)"
+  | Surface_lex.Equal -> (
+      match stray_equal state token with
+      | `Double ->
+          (* DOC.5: `a == b` *)
+          "`=` (there is no `==` operator: to compare, write `eq(a, b)` for Ints and `text.eq?(a, \
+           b)` for Text)"
+      | `Bang name ->
+          (* DX.11: `a!=b` is read as the name `a!` *)
+          Printf.sprintf
+            "`=` (there is no `!=` operator, and `%s!` was read as one name: write \
+             `bool.not(eq(%s, b))` for Ints, with `text.eq?` for Text)"
+            name name
+      | `Plain -> Surface_lex.show_token Surface_lex.Equal)
   | token -> Surface_lex.show_token token
 
 let advance_recording_invalid state = advance state
@@ -3796,9 +3819,16 @@ let parse_tokens ?(compose = false) ~source tokens =
              | ( Surface_lex.Colon,
                  Surface_ast.TopExpr { it = Surface_ast.Call _ | Surface_ast.Name _; _ } ) ->
                  (* DOC.5: `f(x) : Int = ...`, read as an expression and then a stray `:` *)
-                 "; a type signature goes on its own line before the definition (`f : (Int) ->{} \
-                  Int` then `f(x) = ...`), and an expression is annotated in parentheses, `(e : \
-                  T)`"
+                 " (a type signature goes on its own line before the definition, `f : (Int) ->{} \
+                  Int` then `f(x) = ...`; a term's name starts with a lower-case letter; and an \
+                  expression is annotated in parentheses, `(e : T)`)"
+             | Surface_lex.Equal, Surface_ast.Signature (name, _) ->
+                 (* DX.11: `x : Int = 1` *)
+                 Printf.sprintf
+                   " (a signature and its definition are separate lines: `%s : ...` and then `%s = \
+                    ...`)"
+                   (Surface_name.render Surface_name.Term name)
+                   (Surface_name.render Surface_name.Term name)
              | _ -> ""));
         synchronize_item state;
         ignore (consume_separators state)

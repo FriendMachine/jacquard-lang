@@ -198,6 +198,8 @@ let load ~dir store : ((string * Canon.decl_hashes list) list, Diag.t list) resu
               "explore.note-v0";
               "explore.each-v0";
               "explore.run-v0";
+              (* TRACE.2: the traced exploration driver behind explore.traced *)
+              "explore.traced-v0";
               "instance.same-v0";
             ];
           let bind_operation_alias effect_name operation_name alias =
@@ -657,6 +659,199 @@ let wire_builtins (ctx : Eval.ctx) : (unit, Diag.t list) result =
                     "Raise the limit with explore.up-to(limit, thunk), or explore fewer outcomes."
                   ~contrast:None ()))
       | args -> type_err "explore.note-v0" args);
+  (* TRACE.2: explore.traced. The driver runs world(entry) on a fresh continuation and answers
+     explore.branch itself; each recorded field is text in the debug.inspect spelling. *)
+  (match
+     ( Prelude_identity.lookup_kind store "cons" Resolve.KCon,
+       Prelude_identity.lookup_kind store "nil" Resolve.KCon,
+       Prelude_identity.lookup_kind store "some" Resolve.KCon,
+       Prelude_identity.lookup_kind store "none" Resolve.KCon,
+       List.map
+         (fun name -> Prelude_identity.lookup_kind store name Resolve.KCon)
+         [
+           "trace-choice";
+           "trace-event";
+           "run-returned";
+           "run-stopped";
+           "run-failed";
+           "run-excluded";
+           "explored-run";
+         ] )
+   with
+  | ( Some { Resolve.hash = cons_h; _ },
+      Some { Resolve.hash = nil_h; _ },
+      Some { Resolve.hash = some_h; _ },
+      Some { Resolve.hash = none_h; _ },
+      [
+        Some { Resolve.hash = choice_h; _ };
+        Some { Resolve.hash = event_h; _ };
+        Some { Resolve.hash = returned_h; _ };
+        Some { Resolve.hash = stopped_h; _ };
+        Some { Resolve.hash = failed_h; _ };
+        Some { Resolve.hash = excluded_h; _ };
+        Some { Resolve.hash = run_h; _ };
+      ] ) ->
+      let con con name args = Value.VCon { con; name; args } in
+      let vlist items =
+        List.fold_right
+          (fun item rest -> con cons_h "cons" [ item; rest ])
+          items (con nil_h "nil" [])
+      in
+      let rec rules = function
+        | Value.VCon { name = "nil"; _ } -> Some []
+        | Value.VCon { name = "cons"; args = [ rule; rest ]; _ } -> (
+            match (rule, rules rest) with
+            | ( Value.VCon { name = "hide-argument"; args = [ Value.VText op; Value.VInt at ]; _ },
+                Some rest ) ->
+                Some ((op, Some at) :: rest)
+            | Value.VCon { name = "hide-response"; args = [ Value.VText op ]; _ }, Some rest ->
+                Some ((op, None) :: rest)
+            | _ -> None)
+        | _ -> None
+      in
+      optional_internal "explore.traced-v0" (fun args ->
+          match args with
+          | [ Value.VInt limit; hidden; world; body ] -> (
+              match rules hidden with
+              | None -> type_err "explore.traced-v0" args
+              | Some hidden -> (
+                  let limits = { Branch_trace.default_limits with max_executions = limit } in
+                  (* alloc-v1: the result is charged as it is built, text by text and node by node *)
+                  let text value =
+                    let rendered = Observation.render value in
+                    charge_text (String.length rendered);
+                    Value.VText rendered
+                  in
+                  let con hash name arguments =
+                    charge (1 + List.length arguments);
+                    con hash name arguments
+                  in
+                  let vlist items =
+                    charge (2 * List.length items);
+                    vlist items
+                  in
+                  let run (execution : Branch_trace.execution) =
+                    let choice (c : Branch_trace.choice) =
+                      con choice_h "trace-choice"
+                        [
+                          Value.VText c.site;
+                          Value.VInt c.occurrence;
+                          Value.VInt c.index;
+                          text c.outcome;
+                        ]
+                    in
+                    let event (e : Branch_trace.event) =
+                      let argument _ value = text value in
+                      con event_h "trace-event"
+                        [
+                          Value.VText e.name;
+                          vlist (List.mapi argument e.arguments);
+                          (match e.response with
+                          | Branch_trace.Abandoned -> con none_h "none" []
+                          | Branch_trace.Answered value -> con some_h "some" [ text value ]);
+                        ]
+                    in
+                    let ended =
+                      match (execution.leaf, execution.value) with
+                      | Branch_trace.Returned _, Some value ->
+                          con returned_h "run-returned" [ value ]
+                      | Branch_trace.Returned _, None | Branch_trace.Stopped, _ ->
+                          con stopped_h "run-stopped" []
+                      | Branch_trace.Failed error, _ ->
+                          con failed_h "run-failed"
+                            [ Value.VText (Branch_trace.failure_code error) ]
+                      | Branch_trace.Excluded, _ -> con excluded_h "run-excluded" []
+                    in
+                    con run_h "explored-run"
+                      [
+                        ended;
+                        (match execution.result with
+                        | Some value ->
+                            (* the world's own value, like the entry call's, came out of the
+                               run this evaluator guarded: it is a leaf of the machine-built
+                               result and is not scanned again for every execution *)
+                            con some_h "some" [ value ]
+                        | None -> con none_h "none" []);
+                        vlist (List.map choice execution.choices);
+                        vlist (List.map event execution.events);
+                      ]
+                  in
+                  let stopped ~executions ~next_step what =
+                    Eval.note_exploration ctx ~executions ~complete:false;
+                    Error
+                      (Runtime_err.Diagnostic
+                         (Diag.error ~domain:Warp ~code:"E0905"
+                            ~summary:"An exploration stopped at its execution limit."
+                            ~cause:
+                              (Printf.sprintf
+                                 "explore stopped after %d execution%s, before every outcome was \
+                                  explored: %s"
+                                 executions
+                                 (if executions = 1 then "" else "s")
+                                 what)
+                            ~next_step ~contrast:None ()))
+                  in
+                  let smaller =
+                    "Explore a smaller tree: fewer outcomes, fewer calls to the model, or a \
+                     narrower input."
+                  in
+                  (* each execution is converted as it finishes, so only the result is held *)
+                  let runs = ref [] in
+                  let count = ref 0 in
+                  let unidentified = ref false in
+                  let emit (execution : Branch_trace.execution) =
+                    incr count;
+                    if execution.unidentified then unidentified := true;
+                    runs := run execution :: !runs
+                  in
+                  (* a rule names an operation as the trace does, or qualified by its effect
+                     (workspace.write-file) *)
+                  let hidden ~effect_ ~name field =
+                    List.exists
+                      (fun (rule, at) ->
+                        at = field
+                        && (String.equal rule name || String.equal rule (effect_ ^ "." ^ name)))
+                      hidden
+                  in
+                  match Branch_trace.explore ~limits ~emit ~hidden ctx ~world ~body with
+                  | Error error -> Error error
+                  | Ok { status; _ } -> (
+                      let count = !count in
+                      match status with
+                      | Branch_trace.Complete ->
+                          if !unidentified then
+                            Error
+                              (Runtime_err.Type_error
+                                 "explore.traced: one execution has no single trace: the model \
+                                  answered one call twice, or an exploration the model ran itself \
+                                  (explore.all, explore.traced) continued the body down more than \
+                                  one path; offer the answers as outcomes of one explore.branch")
+                          else (
+                            Eval.note_exploration ctx ~executions:count ~complete:true;
+                            Ok
+                              (Eval.returning_machine_built ctx
+                                 (List.fold_left
+                                    (fun rest run -> con cons_h "cons" [ run; rest ])
+                                    (con nil_h "nil" []) !runs)))
+                      | Branch_trace.Capped (Branch_trace.Fuel error) -> Error error
+                      | Branch_trace.Capped Branch_trace.Executions ->
+                          stopped ~executions:count
+                            ~next_step:
+                              "Raise the limit with explore.traced-up-to(limit, hidden, world, \
+                               body), or explore fewer outcomes."
+                            "the execution limit was reached"
+                      | Branch_trace.Capped Branch_trace.Events ->
+                          stopped ~executions:count ~next_step:smaller
+                            (Printf.sprintf "one execution made more than %d calls to the model"
+                               limits.max_events)
+                      | Branch_trace.Capped Branch_trace.Bytes ->
+                          stopped ~executions:count ~next_step:smaller
+                            (Printf.sprintf
+                               "the recorded traces exceed the limit of %d bytes (64 for each node \
+                                of a recorded value, plus its text and constructor names)"
+                               limits.max_bytes))))
+          | args -> type_err "explore.traced-v0" args)
+  | _ -> ());
   optional_internal "governance.fresh-audit-run-id" (fun args ->
       match args with
       | [] -> Ok (Value.VHash (Eval.fresh_audit_run_id ctx))
@@ -1696,7 +1891,61 @@ let grant ?console_read ?secret_getenv (ctx : Eval.ctx) name ~infer_cache ~out ~
     checker consults these instead, mirroring how {!wire_builtins} overrides evaluation. Arrows are
     pure (closed empty rows); the checker's open coercion supplies call-site slack. *)
 let rec builtin_signatures (store : Store.t) : ((Hash.t * Types.scheme) list, Diag.t list) result =
-  Result.map (fun base -> base @ instance_signatures store) (base_builtin_signatures store)
+  Result.map
+    (fun base -> base @ instance_signatures store @ explore_signatures store)
+    (base_builtin_signatures store)
+
+(* TRACE.2: explore.traced-v0 : forall a b e e1 e2.
+   (int, list trace-hide, (() ->{e1} a) ->{explore | e2} b, () ->{e1} a) ->{e} list (explored-run a b).
+   The driver answers explore; the world runs on a fresh continuation, so like an inference model
+   it may leave only root-grantable effects unhandled, and those reach the call's row. *)
+and explore_signatures store =
+  let kind k name =
+    Option.map (fun { Resolve.hash; _ } -> hash) (Prelude_identity.lookup_kind store name k)
+  in
+  match
+    ( Store.lookup_internal_kind store "explore.traced-v0" Resolve.KTerm,
+      kind Resolve.KEffect "explore",
+      [
+        kind Resolve.KType "int";
+        kind Resolve.KType "list";
+        kind Resolve.KType "trace-hide";
+        kind Resolve.KType "explored-run";
+      ] )
+  with
+  | Some { Resolve.hash = traced; _ }, Some explore, [ Some int; Some list; Some hide; Some run ] ->
+      (Types.driver_owned :=
+         fun kind identity -> kind = Types.Explorer && Hash.equal identity explore);
+      let value = Types.new_tvar 1 in
+      let world_result = Types.new_tvar 1 in
+      let open_row tail = { Types.effects = []; payloads = []; instances = []; tail } in
+      let call_row = open_row (Types.new_rvar ~lacks_instances:true 1) in
+      let world_row =
+        {
+          (open_row
+             (Types.new_rvar ~lacks_instances:true ~task_row:Types.Explorer ~task_out:[ call_row ] 1))
+          with
+          Types.effects = [ explore ];
+        }
+      in
+      let thunk = Types.TArrow ([], open_row (Types.new_rvar ~lacks_instances:true 1), value) in
+      [
+        ( traced,
+          {
+            Types.ty =
+              Types.TArrow
+                ( [
+                    Types.TCon (int, []);
+                    Types.TCon (list, [ Types.TCon (hide, []) ]);
+                    Types.TArrow ([ thunk ], world_row, world_result);
+                    thunk;
+                  ],
+                  call_row,
+                  Types.TCon (list, [ Types.TCon (run, [ value; world_result ]) ]) );
+            gen_level = 0;
+          } );
+      ]
+  | _ -> []
 
 (* TS.2 hidden token builtins (design §10 A2.2): quantified, so they act as coercions inside the
    trusted state.scoped body only; their names are hidden after load. *)

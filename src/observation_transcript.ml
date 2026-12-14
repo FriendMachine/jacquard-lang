@@ -61,6 +61,7 @@ let opaque_kinds =
     "channel";
     "capability";
     "opaque";
+    "code";
   ]
 
 let rec first_opaque = function

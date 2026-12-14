@@ -435,6 +435,119 @@ accessors (`type Explore = | Plan(all: Int)` generates the accessor `explore.all
 could not load with its scaffold (a top-level expression, or two generated names that coincide, as
 for `valid?` beside `valid`). Evidence: `test/cli/test-scaffold.t`.
 
+### Traces: what the model was asked
+
+`explore.all` returns each execution's value and path. A test that needs to know what the
+function *did* (was `pay` called once, did a status check come before the retry) used to keep
+that record by hand, in the model's state. `explore.traced(world, body)` keeps it:
+
+```text
+runs() = explore.traced(fn (body) -> service-world(body), fn () -> charge("k1"))
+```
+
+`world` is the model: a function that runs the thunk it is given under its handlers, as the
+models above do. `body` is the call under test. The result is one `ExploredRun(ended, result,
+choices, trace)` per execution, in `explore.all`'s order:
+
+| part | what it holds |
+|---|---|
+| `ended` | `RunReturned(value)`: what `body` returned, before the model's `return` clause changed it. `RunStopped`: the execution ended and `body` never returned (the model did not resume a call). `RunFailed(code)`: a runtime failure, by diagnostic code (`uncoded` when it has none). `RunExcluded`: a choice had no outcomes |
+| `result` | `Some` of what `world` itself returned, for a run that returned or stopped: `body`'s value as the model's `return` clause left it, which is where a model that threads state puts its final state. `None` for a failed or excluded run |
+| `choices` | a `TraceChoice(site, occurrence, index, outcome)` per `explore.branch` call, in order. `occurrence` counts from 1 the choices with that site in this execution, so a retry's second attempt is occurrence 2 of the same site. `$"{site}={index}"` is `explore.all`'s path label |
+| `trace` | a `TraceEvent(operation, arguments, response)` per operation that `body` performed and the model answered, in the order the execution performed them. `response` is `Some` of the value the call was resumed with, or `None` if it never was |
+
+Arguments, responses and outcomes are text in the `debug.inspect` spelling (`"k1"`, `timeout`,
+`mk-pair(1, 2)`). A value that is not data (a function, a resumption, a secret, a handle) is
+recorded as a marker such as `<closure>` or `<secret>`: its contents are never read.
+`ended` and `result` hold the program's own values, as `explore.all`'s results do.
+
+What is recorded, as `test/cli/exploration-traces.t` shows case by case:
+
+- Only what crosses the boundary between `body` and the model. An operation `body` handles
+  itself is not an event. Neither is an operation the model performs while answering (its
+  `explore.branch` calls are the `choices`; a call it forwards to an outer layer of the model is
+  the model's own business). An operation of `body` that passes an inner layer and is answered
+  by an outer one is recorded once.
+- Each execution has its own trace. Executions that share a prefix of choices share that
+  prefix of events and nothing else.
+- A runtime failure ends the execution it happens in, as `RunFailed`, and the exploration goes
+  on with the others. (`explore.all` stops at the first failure.)
+
+To keep a field out of the result, name it: `explore.traced-up-to(limit, hidden, world, body)`
+takes a list of `HideArgument(operation, position)` and `HideResponse(operation)`, with the
+operation named as the trace names it (`write-file`) or qualified by its effect
+(`workspace.write-file`). A rule applies to every operation with that name. A hidden field is
+recorded as `<withheld>`: the value is never read into the trace. A rule that names no operation
+the execution performs hides nothing and is not reported, so check the spelling against a
+trace. Choice sites and outcomes are the model's own text
+and are not hidden: a model that puts a key in a site name shows it there.
+
+Limits. An exploration that stops at a limit fails with E0905, like `explore.all`: no test
+passes on a shorter list. The limits are the execution limit (10,000, or `limit`), 1,000
+recorded calls in one execution, and 128 MiB of recorded data. The data is weighed, not
+measured: 64 bytes for every node of a recorded value (a number, a text, a constructor or a
+tuple, at any depth) plus the bytes of its text and of its constructor names. A value that is
+not data counts as one node and is recorded as a marker: a function as `<closure>`, a quoted
+code value as `<code>`, never as its form. An execution weighs its arguments and
+responses, each choice it met (64 bytes, the site, and every outcome the choice offered) and
+the value it returned; the limit applies to one execution and to the sum over all of them, so
+a prefix that several executions share is weighed once for each. The world's own `result`
+values are the program's and are not weighed. A value is weighed before it is copied, so one
+too large for the limit, such as a small value shared along many paths or a long list of
+large outcomes, stops the exploration without being copied. The limit bounds the record, not
+the process, whose memory also holds the program's own values. Under
+`--alloc` everything recorded and the returned list are charged to the allocation budget, and
+running out is E0921 as for any other run. The runner counts the executions like any other exploration
+(`4 executions explored, complete`).
+
+The world runs on a fresh continuation. It must handle every effect `body` performs, and may
+itself leave only `explore` and the effects a root grant answers (`--allow console`); a handler
+around the `explore.traced` call does not reach it, and a program that relies on one is refused
+when it is checked (E0839). The modeled effect must be `multi`, as for `explore.all`: a
+`once` operation can be resumed in one execution only, and each later execution that resumes
+it is a `RunFailed("E0906")`. A model that resumes one call twice in one execution is refused
+at run time, since that call has no single response: offer the two answers as outcomes of one
+`explore.branch` instead. That includes a model that explores by itself (`explore.all` or
+`explore.traced` inside the world) and resumes the call in more than one of those executions;
+resuming it in exactly one is recorded as the call's answer. It also includes a model whose
+own `explore.traced` answers the call once and then explores a choice that `body` makes
+afterwards: when more than one outcome of that choice goes on to run more of `body` (to a
+further call, or just to its return), the rest of `body` has run more than once, and the outer exploration is refused in the same way,
+whether or not the inner exploration finished. The refusal reads "one execution has no single
+trace" and names both causes. A world that calls `body` more than
+once in one execution gets one trace with the events of every call, and `ended` holds the value
+returned last. An operation performed by a function `body` returned, after the call has
+returned, is not an event.
+
+Cost, measured on this implementation with a model of one choice per call, three-way in the
+first two rows and two-way in the third (wall time
+and peak memory of `jacquard run`, one run each, with the execution limit raised to 200,000):
+
+| tree | `explore.up-to` | `explore.traced-up-to` |
+|---|---|---|
+| 81 executions, 4 calls each | 0.12 s, 19 MB | 0.09 s, 19 MB |
+| 19,683 executions, 9 calls each | 0.51 s, 57 MB | 0.43 s, 156 MB |
+| 65,536 executions, 16 calls each | 2.4 s, 218 MB | stops at the 128 MiB limit after 25,811 executions: 0.75 s, 317 MB |
+
+On these fixtures tracing costs memory, not time: the result holds every event of every
+execution. Each recorded value is also copied once, so time grows with the data recorded; one
+execution that makes 400,000 choices takes about a second.
+
+One cost is the evaluator's and not tracing's own, and neither fuel nor the byte limit counts
+it. Like every built-in that runs a function (`dist.sample-lw` is another), `explore.traced`
+lets the evaluator check everything `world` and `body` can reach before the first execution,
+and check the value each execution's run hands back when it ends. The checks are quick for
+ordinary data and slow for a very large value: measured here, the first one takes about 45
+seconds for a held list of 3,000,000 elements and about 30 seconds for a held quoted form of
+65,536 nodes, whether or not the value is ever passed to the model. An execution that returns
+such a value pays again at its end, so a tree whose executions all return one pays once per
+execution: with a quoted form of 16,384 nodes returned by every execution, 4 executions take
+about 2 seconds and 16 take about 6, the same as `dist.sample-lw` drawing 4 and 16 samples of
+the same function. Return small values from large explorations.
+`explore.all`, `explore.up-to` and `explore.branch` are unchanged. The prelude gained
+definitions, so its identity changed, and with it whatever records that identity (an
+exploration log's header, a behavior review's id, a project pin).
+
 ### Unfinished scaffolds and `--strict`
 
 A generated scaffold passes as it stands, so a passing run alone does not show that anyone

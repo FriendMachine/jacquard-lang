@@ -66,7 +66,7 @@ and rtail = RClosed | RVar of rvar ref | RSkolem of int * string
 (** The kind of a fresh-continuation thunk whose row is flagged: a task runs under the scheduler,
     which handles Async and Channel; an inference model runs under a driver that has no scheduler.
     Both leave the root-grantable effects to the root grants. *)
-and task_kind = Task | Driver
+and task_kind = Task | Driver | Explorer
 
 and rvar =
   | RUnbound of {
@@ -130,10 +130,13 @@ let new_rvar ?(lacks_instances = false) ?task_row ?(task_out = []) level : rtail
 
 (** [stricter_kind a b] merges two task-row flags: a flagged row stays flagged, and [Driver] (which
     admits fewer effects) wins over [Task]. A thunk passed both to [async.spawn] and to
-    [dist.sample-lw] must satisfy both policies, and the [Driver] policy is the stricter one. *)
+    [dist.sample-lw] must satisfy both policies, and the [Driver] policy is the stricter one.
+    [Explorer] admits what [Driver] admits and differs only in the code it reports: it wins over
+    [Task], and [Driver] wins over it. *)
 let stricter_kind a b =
   match (a, b) with
   | Some Driver, _ | _, Some Driver -> Some Driver
+  | Some Explorer, _ | _, Some Explorer -> Some Explorer
   | Some Task, _ | _, Some Task -> Some Task
   | None, None -> None
 
@@ -170,6 +173,12 @@ let base_effect = Task_twin.base
     every admitted effect except the scheduler's Async becomes its {!task_twin}. The default is the
     identity, so code that never links the checker keeps plain labels. *)
 let task_outward_label : (Hash.t -> Hash.t) ref = ref Fun.id
+
+(** [driver_owned kind identity] holds for an effect the driver of a [kind] thunk answers itself:
+    the thunk may leave it unhandled, and it does not reach the rows outside the call. The prelude
+    sets it for [Explorer] and the explore effect: the traced exploration's driver answers
+    [explore.branch] for the world and for the body alike. *)
+let driver_owned : (task_kind -> Hash.t -> bool) ref = ref (fun _ _ -> false)
 
 (** The sentence a row mismatch involving a root twin appends to its detail. *)
 let task_twin_explanation =
@@ -676,14 +685,21 @@ and bind_rvar (rv : rvar ref) (r : row) : unit =
           rv := RLink r;
           (* a task's own effects also reach the rows outside it (spawn or scope call) *)
           let bound = repr_row r in
-          if bound.effects <> [] then
-            List.iter (push_outward ~effects:bound.effects ~payloads:bound.payloads) task_out)
+          let outward =
+            match task_row with
+            | Some kind -> List.filter (fun h -> not (!driver_owned kind h)) bound.effects
+            | None -> bound.effects
+          in
+          if outward <> [] then
+            List.iter (push_outward ~effects:outward ~payloads:bound.payloads) task_out)
 
 (** [check_task_effects kind effects] raises the refusal when a row flagged [kind] would gain a
     fixed effect that {!task_effect_allowed} rejects: E0837 for a task, E0838 for an inference
     model. *)
 and check_task_effects kind effects =
-  match List.filter (fun h -> not (!task_effect_allowed kind h)) effects with
+  match
+    List.filter (fun h -> not (!driver_owned kind h || !task_effect_allowed kind h)) effects
+  with
   | [] -> ()
   | refused -> (
       let names ~name_of =
@@ -711,6 +727,18 @@ and check_task_effects kind effects =
                       handler inside the model handles it; the driver runs the model on a fresh \
                       continuation without a scheduler, so only Dist and the root grants reach it, \
                       and a handler outside the model never handles its operations"
+                     (names ~name_of) ))
+      | Explorer ->
+          raise
+            (Instance_refusal
+               ( "E0839",
+                 fun ~name_of ->
+                   Printf.sprintf
+                     "the world passed to explore.traced performs %s (itself, or by calling the \
+                      body it is given), and no handler inside the world handles it; a traced \
+                      exploration runs the world on a fresh continuation, so only explore and the \
+                      root grants reach it, and a handler outside the call never handles its \
+                      operations"
                      (names ~name_of) )))
 
 (** [push_outward ~effects ~payloads outward] adds a task's fixed [effects] and their [payloads] to

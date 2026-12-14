@@ -94,6 +94,9 @@ task-effect-root-twin | task-effect-root-twin.jqd:1:9-201: warning[W0802]: A han
 inference-model-outer-handler | inference-model-outer-handler.jqd:1:38-113: error[E0838]: An effect performed in an inference model is not handled inside the model
   Cause: an inference model (the thunk passed to dist.sample-lw) performs `state`, and no handler inside the model handles it; the driver runs the model on a fresh continuation without a scheduler, so only Dist and the root grants reach it, and a handler outside the model never handles its operations
   Next step: Handle the effect inside the thunk passed to dist.sample-lw.
+traced-exploration-outer-handler | traced-exploration-outer-handler.jqd:1:38-134: error[E0839]: An effect performed in a traced exploration is not handled by its world
+  Cause: the world passed to explore.traced performs `state` (itself, or by calling the body it is given), and no handler inside the world handles it; a traced exploration runs the world on a fresh continuation, so only explore and the root grants reach it, and a handler outside the call never handles its operations
+  Next step: Handle the effect inside the world passed to explore.traced.
 instance-undetermined | instance-undetermined.jqd:1:64-114: error[E0830]: An instance row is undetermined
   Cause: the annotation names instance effect state-instance but no capability parameter determines its instance
   Next step: Pass the capability that determines the instance, or leave the row unannotated.

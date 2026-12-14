@@ -7,17 +7,17 @@ tier land here on purpose, like the sigs goldens.
   $ export JACQUARD_PRELUDE=../../prelude
 
   $ jacquard tiers
-  == declarations: 420 named terms ==
-  pure                 278  66%
-  row-poly              61  14%
+  == declarations: 422 named terms ==
+  pure                 278  65%
+  row-poly              63  14%
   effectful             57  13%
   data                  24   5%
   
-  == call sites: 1600 applications ==
+  == call sites: 1602 applications ==
   constructor          450  28%
   op-perform            78   4%
   fn pure              783  48%
-  fn row-poly          175  10%
+  fn row-poly          177  11%
   fn effectful         114   7%
     abort                2
     approval             4
@@ -88,7 +88,7 @@ tier land here on purpose, like the sigs goldens.
     write            once   multi-shot       materialized-resume        1
     write-file       once   tail-resumptive  materialized-resume        3
   
-  stamped 420 tier sidecars
+  stamped 422 tier sidecars
 
 A file that does not resolve is an error, not a partial table:
 

@@ -51,17 +51,31 @@ handler, grant, or availability promise.
 1. Run `jacquard check PROGRAM --print-sigs`; inspect every inferred row.
 2. Run `jacquard check PROGRAM --manifest GRANTS`; a mismatch refuses without
    executing the program.
+   Add `--quiet-lint` to either command when the output is read by a reviewer:
+   lint warnings are then counted on one line of standard error, not printed
+   around the signatures or the refusal.
 3. Run `jacquard diff REVIEWED PROPOSED`; typed effect-row changes render as
    authority changes keyed by resolved identity, followed by the review line of
    each removed and added effect:
 
    ```text
+   changed  greet
+     inferred   (Text) ->{} Text  ->  (Text) ->{Net} Text
+     body       normalize-name#ccf28f9616ad  ->  normalize-name#6e2d8afffe22
    changed  normalize-name
+     inferred   (Text) ->{} Text  ->  (Text) ->{Net} Text
      authority  {}  ->  {Net}
        + Net [world/high] — reach a network endpoint through the granted handler
      body       name  ->  lookup-alias(name)
      dependents: greet
    ```
+
+   For two source files, a term whose inferred signature differs has an
+   `inferred` line, so `greet` above shows the effect it gained through its
+   callee. With `--compact`, terms that differ only in the identity of changed
+   definitions they reference, with the same inferred signature (effects
+   compared by identity), are counted on a closing `re-hashed` line;
+   `docs/surface-syntax.md` gives the exact rule.
 
    An unblessed effect shows as `name#<12 hex>`, so two effects that reuse a
    local name stay distinct. `--paths` prints kernel paths for tools.

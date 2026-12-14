@@ -1157,6 +1157,27 @@ syntax follows each file extension and uses surface rendering when either source
 operands, malformed source, and top-level source expressions are diagnostics with exit status 1.
 Store/store comparison compares every binding in both stores.
 
+For two source files the report is also sized for review. A changed term whose inferred
+signature differs (a widened effect row, for instance, including one an unannotated term inherits
+from a callee) has an `inferred` line with the signature before and after; when the two print
+alike and differ in the identity of an effect, the line shows each effect with `#` and 12 hex
+digits. The signature compared is the one `check --print-sigs` prints, which for an annotated term
+is its annotation. A name that is also a constructor, operation, type or effect, in a file or in
+the prelude, has no `inferred` line. Each file's surface lint warnings are counted on one line of
+standard error; `--lint` prints them, as does `--diagnostic-format json-v1`.
+
+The default lists every changed definition. `--compact` counts a term on one closing `re-hashed`
+line, and does not list it, when all of this holds: each of its differences is one reference
+whose identity differs; each such reference is, before and after, the two files' own definition
+of one name and kind, and on each side no other name has that identity (identity is by content,
+so two definitions with one body share it), which gives the definition an entry of its own (a
+reference that moved to another definition, the old one removed or renamed, the new one in the
+prelude or a second name for the same body, keeps its referrer listed); both files check; the
+term's name is bound only as a term; and its inferred signature is the same on both sides, with
+effects compared by identity. When either file does not check, `--compact` collapses nothing, no
+`inferred` line is printed, and standard error says which file. Store/store comparison and
+`--paths` list every changed definition and print no `inferred` line.
+
 The default report is for people: each change names its region (`authority`, `signature`, `body`,
 `clause N`, or an effect's `op` or a type's `con`) and shows both sides in surface syntax with
 references printed by the name the side binds (`#` and 12 hex digits when unnamed). `--paths`

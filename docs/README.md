@@ -94,7 +94,9 @@ project shape from file names alone.
 - `behavior-review.md`: RW.8 `jacquard review run`, comparing two checked
   versions of an entry over declared finite or sampled cases under an
   observation policy, with grouped differences, deterministic witnesses and the
-  behavior-review request/report formats.
+  behavior-review request/report formats; and `jacquard review branches`,
+  comparing two versions under one model of what they call, condition by
+  condition, with declared exceptions and the `branch-review-v1` report.
 - `exploration-log.md`: EXP.1 `jacquard run --record`, the owner-only
   exploration-log-v1 of root operations and Dist choices with source spans,
   under an observation policy, with secret redaction and bounds.

@@ -37,8 +37,9 @@ let next_step = function
        compares in full; pin other cases by hand."
   | code -> raise (Diag.Bug_invalid_diagnostic ("unknown behavior review code " ^ code))
 
-let diagnostic ~code cause =
-  Diag.error ~domain:Diag.Warp ~code ~summary:(summary code) ~cause ~next_step:(next_step code)
+let diagnostic ?next_step:given ~code cause =
+  Diag.error ~domain:Diag.Warp ~code ~summary:(summary code) ~cause
+    ~next_step:(match given with Some text -> text | None -> next_step code)
     ~contrast:None ()
 
 let refuse ~code fmt = Printf.ksprintf (fun cause -> Error [ diagnostic ~code cause ]) fmt

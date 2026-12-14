@@ -11,6 +11,7 @@ With no argument it says what it takes and lists the example topics.
   jacquard lookup --example   runnable examples by topic:
     explore  test a function on every outcome of an effect (explore.branch, explore.all)
     state    a handler that keeps state between operations, and the prelude's state.run
+    trace    a property over the order of operations in every execution (explore.traced, trace.check)
     Save and run one: jacquard lookup --example TOPIC > TOPIC.jac && jacquard test TOPIC.jac
 
 A name: a term's signature; an operation with its effect and mode; a constructor; a type's or an
@@ -58,6 +59,7 @@ prefix, and a long listing is cut and counted.
   explore.traced-up-to : forall a b | e e1 e2. (Int, List TraceHide, (() ->{| e2} a) ->{Explore | e1} b, () ->{| e2} a) ->{| e} List (ExploredRun a b)
   explore.up-to : forall a | e. (Int, () ->{Explore | e} a) ->{| e} List (a, List Text)
   example: jacquard lookup --example explore
+  example: jacquard lookup --example trace
   $ jacquard lookup scaffold
   scaffold.todo-argument : forall a. (a) ->{} a
   scaffold.todo-outcomes : forall a. () ->{} List a
@@ -113,8 +115,9 @@ Example topics, and an unknown topic.
   Save and run one: jacquard lookup --example TOPIC > TOPIC.jac && jacquard test TOPIC.jac
   explore  test a function on every outcome of an effect (explore.branch, explore.all)
   state    a handler that keeps state between operations, and the prelude's state.run
+  trace    a property over the order of operations in every execution (explore.traced, trace.check)
   $ jacquard lookup --example no-such-topic
-  no example for `no-such-topic`; the topics are: explore, state
+  no example for `no-such-topic`; the topics are: explore, state, trace
   [1]
 
 An example is a complete file. Each topic listed is saved and run here, from this empty
@@ -134,6 +137,9 @@ directory, so an example that stops passing fails this test.
   PASS counts-up/tick counts up from the start (2 checks)
   PASS prelude-state/state.run threads the state (2 checks)
   2 passed, 0 failed, 0 skipped, 0 refused
+  -- trace
+  PASS fail-safe-explored/the heater is switched off after a lost signal (1 check, 5 executions explored, complete)
+  1 passed, 0 failed, 0 skipped, 0 refused
 
 `--example=TOPIC` is the same, and the file starts with the command that runs it.
 

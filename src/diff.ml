@@ -593,6 +593,26 @@ let divergence_lines ~old_lookup ~new_lookup { a; b; region; detail; _ } =
       :: (List.map (fun e -> "    - " ^ e.full) removed
          @ List.map (fun e -> "    + " ^ e.full) added)
 
+(** What type inference says of one name on the two sides ({!render_readable}). *)
+type inferred = Same | Differs of string * string | Unknown
+
+(* [Some (kind, before, after)] for a divergence that is exactly one unquoted reference whose
+   identity differs: the kernel form `(ref HASH KIND)` on both sides with the same kind. Read from
+   the forms, not from printed text, so two definitions that print with one name are not confused *)
+let rehash { detail; _ } =
+  match detail with
+  | Subtrees
+      ( 0,
+        { Form.head = "ref"; args = [ Form.Hash before; Form.Sym old_kind ]; _ },
+        { Form.head = "ref"; args = [ Form.Hash after; Form.Sym new_kind ]; _ } )
+    when String.equal old_kind new_kind -> (
+      match old_kind with
+      | "term" -> Some (Resolve.KTerm, before, after)
+      | "con" -> Some (Resolve.KCon, before, after)
+      | "op" -> Some (Resolve.KOp, before, after)
+      | _ -> None)
+  | Subtrees _ | Summary | Authority_rows _ -> None
+
 (** [added_signature side name] is the annotated type of a term [name] in [side], when it has one.
 *)
 let added_signature side name =
@@ -620,8 +640,69 @@ let added_signature side name =
     kernel paths, both sides in surface syntax with references named on their own side (an unnamed
     reference shows [#] and 12 hex digits), and blessed effects by display name with their review
     meaning. Returns [None] when there are no semantic changes. *)
-let render_readable ~old_side ~new_side (r : report) : string option =
+let render_readable ?(inferred = fun _ -> Unknown) ?(collapse = false) ~old_side ~new_side
+    (r : report) : string option =
   let old_lookup = side_lookup old_side and new_lookup = side_lookup new_side in
+  (* inferred signatures are keyed by term name: a name that is also a constructor, an operation,
+     a type or an effect, in either file or in the prelude, has none here *)
+  let every_binding =
+    let old_all = old_side.bindings @ store_names old_side.store
+    and new_all = new_side.bindings @ store_names new_side.store in
+    fun side -> if side == old_side then old_all else new_all
+  in
+  let term_only name =
+    List.for_all
+      (fun side ->
+        List.for_all
+          (fun ((bound, kind), _) -> (not (String.equal bound name)) || kind = Resolve.KTerm)
+          (every_binding side))
+      [ old_side; new_side ]
+  in
+  let inferred name = if term_only name then inferred name else Unknown in
+  (* a reference whose change this report accounts for elsewhere. Identity is by content, so two
+     definitions with one body share a hash and a reference does not say which name was written.
+     The reference is accounted only when that cannot matter: on each side its hash is bound,
+     with this kind, to exactly one name in the whole store (the file and the prelude), that name
+     is the file's own, and it is the same name on both sides. That definition then has an entry
+     of its own (listed as changed, or itself counted as re-hashed). A reference that moved to
+     another definition (the old one removed or renamed, the new one in the prelude, or a second
+     name for the same body) is not accounted *)
+  let accounted (kind, before, after) =
+    let sole side hash =
+      let bound_to bindings =
+        List.sort_uniq String.compare
+          (List.filter_map
+             (fun ((name, bound_kind), bound) ->
+               if bound_kind = kind && Hash.equal bound hash then Some name else None)
+             bindings)
+      in
+      match (bound_to (every_binding side), bound_to side.bindings) with
+      | [ name ], [ own ] when String.equal name own -> Some name
+      | _ -> None
+    in
+    match (sole old_side before, sole new_side after) with
+    | Some old_name, Some new_name -> String.equal old_name new_name
+    | _ -> false
+  in
+  (* DX.6: a term whose only differences are the identities of definitions it references, each
+     accounted for, and whose inferred signature (effects compared by identity) is known to be
+     the same on both sides; with [collapse] it is counted on one line instead of listed *)
+  let rehashed_only name divergences =
+    collapse
+    && inferred name = Same
+    && divergences <> []
+    && List.for_all
+         (fun divergence ->
+           match rehash divergence with Some reference -> accounted reference | None -> false)
+         divergences
+  in
+  let rehashed =
+    List.filter_map
+      (function
+        | name, Changed { divergences; _ } when rehashed_only name divergences -> Some name
+        | _ -> None)
+      r
+  in
   (* several differing scalars of one parent form carry that same parent: show it once *)
   let rec dedupe = function
     | ({ detail = Subtrees (_, fa, fb); _ } as x) :: { detail = Subtrees (_, ga, gb); _ } :: rest
@@ -641,14 +722,34 @@ let render_readable ~old_side ~new_side (r : report) : string option =
             | Some signature -> [ Printf.sprintf "added    %s : %s" n signature ]
             | None -> [ Printf.sprintf "added    %s" n ])
         | Removed -> [ Printf.sprintf "removed  %s" n ]
+        | Changed { divergences; _ } when rehashed_only n divergences -> []
         | Changed { divergences; dependents; origin } -> (
             Printf.sprintf "changed  %s%s" n
               (match origin with Some tag -> " [" ^ tag ^ "]" | None -> "")
-            :: List.concat_map (divergence_lines ~old_lookup ~new_lookup) (dedupe divergences)
+            ::
+            (match inferred n with
+            | Differs (before, after) ->
+                [ Printf.sprintf "  %-9s  %s  ->  %s" "inferred" before after ]
+            | Same | Unknown -> [])
+            @ List.concat_map (divergence_lines ~old_lookup ~new_lookup) (dedupe divergences)
             @
             match dependents with
             | [] -> []
             | ds -> [ Printf.sprintf "  dependents: %s" (String.concat ", " ds) ]))
       r
+  in
+  let lines =
+    match rehashed with
+    | [] -> lines
+    | names ->
+        lines
+        @ [
+            Printf.sprintf
+              "re-hashed  %d %s only in the identity of a definition referenced, with the same \
+               inferred signature: %s"
+              (List.length names)
+              (if List.length names = 1 then "definition differs" else "definitions differ")
+              (String.concat ", " names);
+          ]
   in
   if lines = [] then None else Some (String.concat "\n" lines)

@@ -206,10 +206,10 @@ let open_ctx ~prelude ~store_dir =
 
 (* Process a file's top-level forms in order: declarations go into the store; expressions
    are handed to [on_expr]. *)
-let process_forms ?origin ?(on_decl = fun _ _ -> ()) ?(emit_warnings = true) ~syntax store ~file src
-    ~on_expr =
+let process_forms ?origin ?(on_decl = fun _ _ -> ()) ?(emit_warnings = true)
+    ?(on_warnings = print_warnings) ~syntax store ~file src ~on_expr =
   Frontend.walk ?origin ~syntax ~file store src
-    ~on_parsed:(fun warnings -> if emit_warnings then print_warnings warnings)
+    ~on_parsed:(fun warnings -> if emit_warnings then on_warnings warnings)
     ~on_resolved:(fun top _resolver_warnings ->
       match top with Kernel.Expr e -> on_expr e | Kernel.Decl _ -> Ok ())
     ~on_installed:(fun d hashes ->
@@ -983,7 +983,23 @@ and relate_with_policy file variation seed allows prelude syntax policy =
 
 (* --- check --- *)
 
-let check_cmd file prelude print_sigs manifest origin syntax =
+let check_cmd file prelude print_sigs manifest origin syntax quiet_lint =
+  (* DX.6: a review reads the signatures or the manifest verdict; with --quiet-lint the lint
+     warnings are counted on one line of standard error instead of printed around them *)
+  let hidden = ref 0 in
+  (* a count line is not a diagnostic object: with json-v1 the warnings are printed *)
+  let quiet_lint = quiet_lint && !selected_diagnostic_format = Text in
+  let warn warnings =
+    if quiet_lint then hidden := !hidden + List.length warnings
+    else List.iter print_diagnostic warnings
+  in
+  let finish status =
+    if !hidden > 0 then
+      Printf.eprintf "%s: %d lint %s not shown (omit --quiet-lint to print %s)\n" file !hidden
+        (if !hidden = 1 then "warning" else "warnings")
+        (if !hidden = 1 then "it" else "them");
+    status
+  in
   (* grants name prelude effects: they are looked up once, at the first checked top and so
      before any of the file's declarations is installed *)
   let granted = ref None in
@@ -1003,7 +1019,7 @@ let check_cmd file prelude print_sigs manifest origin syntax =
   let on_checked cctx top { Check.names; warnings; row } =
     let store = Check.store cctx in
     let granted = granted_in store in
-    List.iter print_diagnostic warnings;
+    warn warnings;
     (* generated D36 accessors are boilerplate: listed nowhere, like the printer *)
     if print_sigs && not (Surface_lower.is_generated_accessor top) then
       List.iter
@@ -1032,18 +1048,23 @@ let check_cmd file prelude print_sigs manifest origin syntax =
      resolve; a damaged surface file gets the recovery report instead *)
   match
     Frontend.check ?origin ~prelude_dir:(prelude_dir_of prelude) ~root:(fresh_check_root ()) ~syntax
-      ~file (read_file file) ~on_parsed:print_warnings
-      ~on_resolved:(fun _top warnings -> List.iter print_diagnostic warnings)
+      ~file (read_file file) ~on_parsed:warn
+      ~on_resolved:(fun _top warnings -> warn warnings)
       ~on_checked
   with
-  | Error ds -> print_diags ds
+  | Error ds -> finish (print_diags ds)
   | Ok (Frontend.Recovered { diagnostics; signatures }) ->
       if print_sigs then
         List.iter (fun (name, scheme) -> Printf.printf "%s : %s\n" name scheme) signatures;
-      print_diags diagnostics
+      (* the recovery report carries the file's warnings among its errors *)
+      let warnings, rest =
+        List.partition (fun d -> quiet_lint && Diag.severity d = Diag.Warning) diagnostics
+      in
+      warn warnings;
+      finish (print_diags rest)
   | Ok (Frontend.Checked _) ->
       if not print_sigs then print_endline "ok";
-      ok
+      finish ok
 
 (* --- hash --- *)
 
@@ -2076,7 +2097,26 @@ let open_diff_store dir =
                operation path);
         ]
 
-let load_diff_source ~prelude ~syntax file =
+(* DX.6: the inferred signature of each of a file's own definitions, as `check --print-sigs`
+   prints it; [None] when the file does not check (the diff then collapses nothing) *)
+let inferred_signatures ~prelude ~syntax file =
+  let signatures = Hashtbl.create 64 in
+  match
+    Frontend.check ~prelude_dir:(prelude_dir_of prelude) ~root:(fresh_check_root ()) ~syntax ~file
+      (read_file file) ~on_checked:(fun cctx _top { Check.names; _ } ->
+        List.iter
+          (fun (name, scheme) ->
+            Hashtbl.replace signatures name
+              (Check.show_scheme cctx scheme, Check.show_scheme_identified cctx scheme))
+          names;
+        Ok ())
+  with
+  | Ok (Frontend.Checked _) -> Some signatures
+  | Ok (Frontend.Recovered _) | Error _ -> None
+  (* the signatures are an aid to the report: any failure to compute them lists everything *)
+  | exception (Sys_error _ | Invalid_argument _ | Failure _ | Not_found) -> None
+
+let load_diff_source ?(on_warnings = print_warnings) ~prelude ~syntax file =
   match read_diff_source file with
   | Error _ as error -> error
   | Ok source -> (
@@ -2086,7 +2126,7 @@ let load_diff_source ~prelude ~syntax file =
           let declarations = ref [] in
           Result.map
             (fun () -> Diff.source_side store (List.rev !declarations))
-            (process_forms ~syntax store ~file source
+            (process_forms ~syntax store ~file source ~on_warnings
                ~on_decl:(fun decl hashes -> declarations := (decl, hashes) :: !declarations)
                ~on_expr:(fun _ ->
                  Error
@@ -2098,9 +2138,12 @@ let load_diff_source ~prelude ~syntax file =
                           file);
                    ])))
 
-let render_diff ~paths ~syntax ~old_side ~new_side =
+let render_diff ?inferred ?(collapse = false) ~paths ~syntax ~old_side ~new_side () =
   let report = Diff.diff_sides_with_syntax ~syntax ~old_side ~new_side in
-  match if paths then Diff.render report else Diff.render_readable ~old_side ~new_side report with
+  match
+    if paths then Diff.render report
+    else Diff.render_readable ?inferred ~collapse ~old_side ~new_side report
+  with
   | None ->
       print_endline "no semantic changes";
       ok
@@ -2108,7 +2151,7 @@ let render_diff ~paths ~syntax ~old_side ~new_side =
       print_endline report;
       ok
 
-let diff_cmd operand_a operand_b syntax prelude paths =
+let diff_cmd operand_a operand_b syntax prelude paths compact lint_full =
   match (classify_diff_operand operand_a, classify_diff_operand operand_b) with
   | Missing, Store_dir ->
       print_diags
@@ -2142,13 +2185,64 @@ let diff_cmd operand_a operand_b syntax prelude paths =
             match syntax with Surface -> Diff.Surface | Auto | Bootstrap -> Diff.Bootstrap
           in
           render_diff ~paths ~syntax:render_syntax ~old_side:(Diff.store_side old_side)
-            ~new_side:(Diff.store_side new_side))
+            ~new_side:(Diff.store_side new_side) ())
   | Source_file, Source_file -> (
-      match
-        (load_diff_source ~prelude ~syntax operand_a, load_diff_source ~prelude ~syntax operand_b)
-      with
+      (* the inputs' lint warnings belong to `check`: a comparison counts them (DX.6) *)
+      let load file =
+        let lint = ref 0 in
+        let on_warnings warnings =
+          (* a count line is not a diagnostic object: with json-v1 the warnings are printed *)
+          if lint_full || !selected_diagnostic_format = Json_v1 then print_warnings warnings
+          else lint := !lint + List.length warnings
+        in
+        let side = load_diff_source ~on_warnings ~prelude ~syntax file in
+        (side, !lint)
+      in
+      let old_loaded, old_lint = load operand_a in
+      let new_loaded, new_lint = load operand_b in
+      List.iter
+        (fun (file, count) ->
+          if count > 0 then
+            Printf.eprintf
+              "%s: %d surface lint %s not shown (--lint prints %s; `jacquard check %s` prints \
+               every warning)\n"
+              file count
+              (if count = 1 then "warning" else "warnings")
+              (if count = 1 then "it" else "them")
+              file)
+        [ (operand_a, old_lint); (operand_b, new_lint) ];
+      match (old_loaded, new_loaded) with
       | Error ds, _ | _, Error ds -> print_diags ds
       | Ok old_side, Ok new_side ->
+          let inferred =
+            if paths then None
+            else
+              match
+                ( inferred_signatures ~prelude ~syntax operand_a,
+                  inferred_signatures ~prelude ~syntax operand_b )
+              with
+              | Some before, Some after ->
+                  Some
+                    (fun name ->
+                      match (Hashtbl.find_opt before name, Hashtbl.find_opt after name) with
+                      | Some (b, b_identified), Some (a, a_identified) ->
+                          if not (String.equal b a) then Diff.Differs (b, a)
+                          else if String.equal b_identified a_identified then Diff.Same
+                          else
+                            (* the same text naming different effects: show the identities *)
+                            Diff.Differs (b_identified, a_identified)
+                      | _ -> Diff.Unknown)
+              | before, after ->
+                  List.iter
+                    (fun (file, signatures) ->
+                      if signatures = None && !selected_diagnostic_format = Text then
+                        Printf.eprintf
+                          "%s: does not check (`jacquard check %s` says why), so no inferred \
+                           signature is compared and every changed definition is listed\n"
+                          file file)
+                    [ (operand_a, before); (operand_b, after) ];
+                  None
+          in
           let render_syntax =
             match syntax with
             | Surface -> Diff.Surface
@@ -2160,7 +2254,8 @@ let diff_cmd operand_a operand_b syntax prelude paths =
                 then Diff.Surface
                 else Diff.Bootstrap
           in
-          render_diff ~paths ~syntax:render_syntax ~old_side ~new_side)
+          render_diff ?inferred ~collapse:compact ~paths ~syntax:render_syntax ~old_side ~new_side
+            ())
 
 (* --- store subcommands (persistent, no implicit prelude) --- *)
 
@@ -2868,7 +2963,13 @@ let check_t =
     Term.(
       const (configure_diagnostics check_cmd)
       $ diagnostic_format_arg $ file_arg $ prelude_arg $ print_sigs_arg $ manifest_arg $ origin_arg
-      $ syntax_arg)
+      $ syntax_arg
+      $ Arg.(
+          value & flag
+          & info [ "quiet-lint" ]
+              ~doc:
+                "Count the lint warnings on one line of standard error instead of printing them. \
+                 Errors are printed as usual. With json-v1 diagnostics the warnings are printed."))
 
 let hash_t =
   Cmd.v
@@ -2954,7 +3055,21 @@ let diff_t =
                 "Print the structural report: each change at its kernel path, with both subtrees \
                  in the notation chosen by $(b,--syntax) and references as hashes. The default \
                  report names the changed region (authority, signature, body, clause N) and prints \
-                 references by name."))
+                 references by name.")
+      $ Arg.(
+          value & flag
+          & info [ "compact" ]
+              ~doc:
+                "For two source files, count on one closing line, instead of listing, the terms \
+                 that differ only in the identity of the files' own changed definitions they \
+                 reference and whose inferred signature is the same on both sides. The default \
+                 lists every changed definition.")
+      $ Arg.(
+          value & flag
+          & info [ "lint" ]
+              ~doc:
+                "Print the surface lint warnings of both source files. By default each file's are \
+                 counted on one line of standard error."))
 
 let store_pos_dir = Arg.(required & pos 0 (some string) None & info [] ~docv:"STORE")
 

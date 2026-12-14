@@ -66,6 +66,11 @@ val name_of : ctx -> Hash.t -> string
 val show_scheme : ctx -> Types.scheme -> string
 (** [show_scheme ctx scheme] renders a deterministic surface signature using store names. *)
 
+val show_scheme_identified : ctx -> Types.scheme -> string
+(** As {!show_scheme}, with each effect followed by [#] and 12 hex digits of its identity: equal
+    texts name the same effects, where [show_scheme] prints a file's own effect and a prelude effect
+    of the same name alike. *)
+
 val is_frozen_async_spawn : ctx -> Hash.t -> bool
 (** [is_frozen_async_spawn ctx operation] is true only for the exact pinned SC.4 [async.spawn]
     identity whose complete resolved Async declaration matches all four frozen operations, modes,

@@ -520,6 +520,17 @@ let show_scheme ctx s =
     ~effect_name_of:(surface_name_of ctx Surface_name.Effect)
     s
 
+(* DX.6: as [show_scheme], with each effect followed by `#` and 12 hex digits of its identity, so
+   two effects that print with one name are told apart *)
+let show_scheme_identified ctx s =
+  Types.show_scheme ~surface:true
+    ~name_of:(surface_name_of ctx Surface_name.Type)
+    ~effect_name_of:(fun identity ->
+      surface_name_of ctx Surface_name.Effect identity
+      ^ "#"
+      ^ String.sub (Hash.to_hex identity) 0 12)
+    s
+
 let surface_form_is meta forms =
   match Meta.surface_form meta with Some form -> List.mem form forms | None -> false
 

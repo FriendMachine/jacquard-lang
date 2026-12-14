@@ -50,6 +50,7 @@ Resolved effect rows receive an identity-keyed authority review, not a string-on
   > EOF_JQD
   $ jacquard diff old-authority.jqd new-authority.jqd
   changed  policy
+    inferred   () ->{Fs} Int  ->  () ->{Net} Int
     authority  {Fs}  ->  {Net}
       - Fs [world/medium] — read or mutate the filesystem under the granted root handler
       + Net [world/high] — reach a network endpoint through the granted handler
@@ -75,6 +76,7 @@ even when both versions reuse one local name:
     op use     Int  ->  Text
     dependents: policy
   changed  policy
+    inferred   () ->{Custom#f32431aafb35} Int  ->  () ->{Custom#e5a04705ef6a} Int
     authority  {custom#f32431aafb35}  ->  {custom#e5a04705ef6a}
       - unpackaged:f32431aafb35/custom [unrated user effect #f32431aafb35ef647194bd1f8ee2fee3278f49e61fc218c72daba69a81f72e26]
       + unpackaged:e5a04705ef6a/custom [unrated user effect #e5a04705ef6a4df51a0d4529d738941a3e428e4cf4341b95e65fbd030da88cec]
@@ -127,9 +129,11 @@ callee changed identity shows both identities, since its name reads the same:
   > EOF
   $ jac diff v1.jac v2.jac
   changed  greet
+    inferred   (Text) ->{} Text  ->  (Text) ->{Net} Text
     body       normalize-name#ccf28f9616ad  ->  normalize-name#6e2d8afffe22
   added    lookup-alias : (Text) ->{Net} Text
   changed  normalize-name
+    inferred   (Text) ->{} Text  ->  (Text) ->{Net} Text
     authority  {}  ->  {Net}
       + Net [world/high] — reach a network endpoint through the granted handler
     body       name  ->  lookup-alias(name)

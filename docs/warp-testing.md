@@ -548,6 +548,99 @@ the same function. Return small values from large explorations.
 definitions, so its identity changed, and with it whatever records that identity (an
 exploration log's header, a behavior review's id, a project pin).
 
+### Asking questions of a trace
+
+The `trace.*` functions turn a trace into a property. They are plain functions over the lists
+`explore.traced` returns, and each answers `TraceHolds`, `TraceFails(why)` or
+`TraceUnclear(why)`.
+
+```text
+keyed = [("pay", 0), ("lookup", 0)]
+
+one-accept(trace) = trace.per-key(trace, keyed, fn (events) ->
+  trace.at-most(events, OpAnswered("pay", "accepted"), 1, "accepted pay"))
+
+checked(trace) = trace.per-key(trace, keyed, fn (events) ->
+  trace.separated(events, OpCalled("pay"), OpCalled("lookup"), "pay again with no lookup between"))
+
+paid-once = Case("a key is accepted at most once", fn () ->
+  trace.check(explore.traced(service, fn () -> checkout("k", 5)), "one accepted pay per key", one-accept))
+```
+
+A failing check names the first failing execution by its path, then the reason and the trace:
+
+```text
+FAIL bad/the hasty caller looks up before paying again (5 executions explored, complete)
+  - lookup before paying again: on path [pay:k=2,pay:k=0]: key "k": pay again with no lookup between: pay("k", <withheld>) = accepted; trace: pay("k", <withheld>) = timeout ; pay("k", <withheld>) = accepted
+```
+
+A pattern says which events are meant:
+
+| Pattern | Matches an event that |
+|---|---|
+| `OpCalled(operation)` | calls the operation |
+| `OpCalledWith(operation, position, argument)` | calls it with that argument at that position, from 0 |
+| `OpAnswered(operation, response)` | calls it and got that response |
+| `OpUnanswered(operation)` | calls it and was never answered |
+
+Operations are named as the trace names them. Argument and response texts are spelled as the
+trace spells them, which is `debug.inspect`'s spelling: the text `k` is `"\"k\""`, the
+constructor `Accepted` is `"accepted"`, the number five is `"5"`.
+
+| Function | Answers |
+|---|---|
+| `trace.at-most(trace, pattern, limit, what)` | at most `limit` events match |
+| `trace.occurs(trace, pattern, what)` | some event matches |
+| `trace.each-preceded(trace, pattern, by, what)` | every `pattern` event has a `by` event somewhere before it |
+| `trace.each-followed(trace, pattern, by, what)` | every `pattern` event has a `by` event somewhere after it |
+| `trace.separated(trace, pattern, by, what)` | between two `pattern` events there is a `by` event |
+| `trace.per-key(trace, keyed, property)` | `property` holds for each key's events |
+| `trace.both(first, second)`, `trace.all(answers)` | every answer holds; a failure wins over an unclear answer |
+| `trace.first-failure(runs, property)` | `None`, or the first run that does not hold, as text |
+| `trace.check(runs, label, property)` | the same as a check for a `Case` |
+
+`what` is the text a failure starts with. `keyed` lists each operation that carries a request
+key with the position of that argument; `trace.per-key` gives the property one key's events at
+a time, in order, so two requests in flight at once are judged separately. Events of operations
+that are not listed take no part, so list every operation the property mentions: a `lookup`
+that is not listed is not among a key's events, and a rule that needs one fails. A listed
+position the call does not have makes the key not observable.
+
+For anything else there are the readers `trace.operation`, `trace.argument`, `trace.response`
+(each field is `FieldShown(text)`, `FieldWithheld`, `FieldOpaque(marker)` or `FieldMissing`),
+`trace.matches`, `trace.key-of`, and the renderers `trace.show`, `trace.show-event` and
+`trace.path`, and `trace.events` for the trace of a run. Four readers answer over a whole trace
+and say so when they cannot: `trace.count(trace, pattern)` is `Some(n)`, or `None` when some
+event cannot be told against the pattern; `trace.keys(trace, keyed)` and
+`trace.for-key(trace, keyed, key)` are `Some(...)`, or `None` when a listed operation's key is
+not observable, since that event may belong to any key. `trace.certain(trace, pattern)` is the
+events that certainly match and `trace.unclear(trace, pattern)` the events that cannot be
+told; the two are meant to be read together, and `trace.certain` alone says nothing about the
+events it leaves out.
+
+**A question the trace cannot answer is unclear, and unclear does not pass.** When a hide rule
+withheld a field a pattern reads, or the field is not data (a marker such as `<closure>` stands
+in it outside any quoted text), the event neither matches nor fails to match. `trace.at-most`
+fails when more events certainly match than allowed, and otherwise answers `TraceUnclear` with
+the field's name when any event is in that state. `trace.occurs` holds when an event certainly
+matches, answers `TraceUnclear` when none does and some event cannot be told, and fails
+otherwise. The ordering functions walk the trace and
+stop at the first event they meet that breaks the rule or that they cannot judge;
+`trace.each-followed` walks from the end of the trace, the others from its start.
+`trace.per-key` is unclear when a listed operation's key is not observable. `trace.first-failure` and `trace.check` report that execution as "cannot
+tell", so a test cannot pass on a field nobody could see. A hidden field that no pattern reads
+changes nothing.
+
+`trace.first-failure` and `trace.check` look at how each execution ended. One the model excluded
+is skipped. One that failed at run time is reported as a failure with its code, whatever the
+property, because its trace is cut short; filter such runs out first if the failure is expected.
+A stopped execution is judged on its trace as it stands, where its last call is unanswered.
+
+Messages are built only from what the trace holds, so a withheld argument is `<withheld>` in a
+failure as well. The ordering functions look at one trace; they do not relate two executions,
+and they say nothing about operations the model did not answer for the call under test.
+`test/cli/trace-queries.t` calls every function above.
+
 ### Unfinished scaffolds and `--strict`
 
 A generated scaffold passes as it stands, so a passing run alone does not show that anyone

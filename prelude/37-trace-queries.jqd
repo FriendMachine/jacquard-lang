@@ -1,0 +1,616 @@
+; TRACE.3: questions about the traces explore.traced returns, answered in three
+; values. A question that needs a field the trace does not hold (withheld by a
+; hide rule, or not data) answers trace-unclear with the reason, never holds or
+; fails: a property is never passed or failed on a field nobody could see.
+; Field texts are in the debug.inspect spelling, as the trace holds them: the
+; text k is "\"k\"", the constructor Accepted is "accepted".
+
+; one field of an event: its text, withheld by a hide rule, not data (with its
+; marker), or absent
+(deftype trace-field ()
+  (con field-shown (field text (tref text)))
+  (con field-withheld)
+  (con field-opaque (field marker (tref text)))
+  (con field-missing))
+
+; the answer to a question about a trace; why: the reason
+(deftype trace-answer ()
+  (con trace-holds)
+  (con trace-fails (field why (tref text)))
+  (con trace-unclear (field why (tref text))))
+
+; what an event is matched against; operations are named as the trace names them
+(deftype trace-match ()
+  (con op-called (field operation (tref text)))
+  (con op-called-with (field operation (tref text))
+    (field position (tref int))
+    (field argument (tref text)))
+  (con op-answered (field operation (tref text)) (field response (tref text)))
+  (con op-unanswered (field operation (tref text))))
+
+; internal: the parts of a rendered field that lie outside its quoted texts
+(defterm
+  ((binding trace.outside-v0
+      ()
+      (lam ((pvar parts) (pvar outside?))
+        (match (var parts)
+          (clause (pcon nil) (var nil))
+          (clause (pcon cons (pvar part) (pvar rest))
+            (match (var outside?)
+              (clause (pcon true)
+                (app (var cons) (var part) (app (var trace.outside-v0) (var rest) (var false))))
+              (clause (pcon false) (app (var trace.outside-v0) (var rest) (var true))))))))))
+
+(defterm
+  ((binding trace.unquoted-v0
+      ()
+      (lam ((pvar text))
+        (app (var trace.outside-v0)
+          (app (var text.split)
+            (app (var text.join-list)
+              (app (var text.split)
+                (app (var text.join-list)
+                  (app (var text.split) (var text) (lit "\\\\"))
+                  (lit ""))
+                (lit "\\\""))
+              (lit ""))
+            (lit "\""))
+          (var true))))))
+
+; classifies one recorded field text: withheld, data, or holding a marker
+; (<closure>, <secret>, ...) outside its quoted texts, which is not data
+(defterm
+  ((binding trace.field
+      ()
+      (lam ((pvar text))
+        (match (app (var text.eq?) (var text) (lit "<withheld>"))
+          (clause (pcon true) (var field-withheld))
+          (clause (pcon false)
+            (match
+              (app (var list.any?)
+                (app (var trace.unquoted-v0) (var text))
+                (lam ((pvar part)) (app (var text.contains?) (var part) (lit "<"))))
+              (clause (pcon true) (app (var field-opaque) (var text)))
+              (clause (pcon false) (app (var field-shown) (var text))))))))))
+
+; --- reading one event ---
+(defterm
+  ((binding trace.operation
+      ()
+      (lam ((pvar event))
+        (match (var event)
+          (clause (pcon trace-event (pvar operation) (pvar arguments) (pvar response))
+            (var operation)))))))
+
+; the argument at a position, from 0; field-missing when the call has no such argument
+(defterm
+  ((binding trace.argument
+      ()
+      (lam ((pvar event) (pvar position))
+        (match (var event)
+          (clause (pcon trace-event (pvar operation) (pvar arguments) (pvar response))
+            (match (app (var list.nth) (var arguments) (var position))
+              (clause (pcon some (pvar text)) (app (var trace.field) (var text)))
+              (clause (pcon none) (var field-missing)))))))))
+
+; the response; field-missing when the call was never answered
+(defterm
+  ((binding trace.response
+      ()
+      (lam ((pvar event))
+        (match (var event)
+          (clause (pcon trace-event (pvar operation) (pvar arguments) (pvar response))
+            (match (var response)
+              (clause (pcon some (pvar text)) (app (var trace.field) (var text)))
+              (clause (pcon none) (var field-missing)))))))))
+
+; --- rendering: uses only what the trace holds, so a withheld field stays withheld ---
+(defterm
+  ((binding trace.show-event
+      ()
+      (lam ((pvar event))
+        (match (var event)
+          (clause (pcon trace-event (pvar operation) (pvar arguments) (pvar response))
+            (let nonrec (pvar tail)
+              (match (var response)
+                (clause (pcon some (pvar text)) (app (var text.concat) (lit " = ") (var text)))
+                (clause (pcon none) (lit " (not answered)")))
+              (app (var text.join)
+                (var operation)
+                (lit "(")
+                (app (var text.join-list) (var arguments) (lit ", "))
+                (lit ")")
+                (var tail)))))))))
+
+(defterm
+  ((binding trace.show
+      ()
+      (lam ((pvar trace))
+        (app (var text.join-list)
+          (app (var list.map) (var trace) (var trace.show-event))
+          (lit " ; "))))))
+
+; a run's path, with explore.all's labels (site=index)
+(defterm
+  ((binding trace.path
+      ()
+      (lam ((pvar run))
+        (match (var run)
+          (clause (pcon explored-run (pvar ended) (pvar result) (pvar choices) (pvar trace))
+            (app (var text.join-list)
+              (app (var list.map)
+                (var choices)
+                (lam ((pvar c))
+                  (match (var c)
+                    (clause
+                      (pcon trace-choice
+                        (pvar site)
+                        (pvar occurrence)
+                        (pvar index)
+                        (pvar outcome))
+                      (app (var text.join)
+                        (var site)
+                        (lit "=")
+                        (app (var text.from-int) (var index)))))))
+              (lit ","))))))))
+
+(defterm
+  ((binding trace.events
+      ()
+      (lam ((pvar run))
+        (match (var run)
+          (clause (pcon explored-run (pvar ended) (pvar result) (pvar choices) (pvar trace))
+            (var trace)))))))
+
+; internal: a field against the wanted text
+(defterm
+  ((binding trace.compare-v0
+      ()
+      (lam ((pvar field) (pvar wanted) (pvar what))
+        (match (var field)
+          (clause (pcon field-shown (pvar text))
+            (match (app (var text.eq?) (var text) (var wanted))
+              (clause (pcon true) (var trace-holds))
+              (clause (pcon false)
+                (app (var trace-fails) (app (var text.join) (var what) (lit " is ") (var text))))))
+          (clause (pcon field-withheld)
+            (app (var trace-unclear) (app (var text.join) (var what) (lit " is withheld"))))
+          (clause (pcon field-opaque (pvar marker))
+            (app (var trace-unclear)
+              (app (var text.join) (var what) (lit " is not data (") (var marker) (lit ")"))))
+          (clause (pcon field-missing)
+            (app (var trace-fails) (app (var text.join) (var what) (lit " is absent")))))))))
+
+; --- matching: holds, fails, or unclear when the field it needs is withheld or not data ---
+(defterm
+  ((binding trace.matches
+      ()
+      (lam ((pvar event) (pvar pattern))
+        (match (var pattern)
+          (clause (pcon op-called (pvar operation))
+            (match (app (var text.eq?) (app (var trace.operation) (var event)) (var operation))
+              (clause (pcon true) (var trace-holds))
+              (clause (pcon false)
+                (app (var trace-fails)
+                  (app (var text.join)
+                    (lit "the operation is ")
+                    (app (var trace.operation) (var event)))))))
+          (clause (pcon op-called-with (pvar operation) (pvar position) (pvar argument))
+            (match (app (var text.eq?) (app (var trace.operation) (var event)) (var operation))
+              (clause (pcon true)
+                (app (var trace.compare-v0)
+                  (app (var trace.argument) (var event) (var position))
+                  (var argument)
+                  (app (var text.join)
+                    (lit "argument ")
+                    (app (var text.from-int) (var position))
+                    (lit " of ")
+                    (var operation))))
+              (clause (pcon false)
+                (app (var trace-fails)
+                  (app (var text.join)
+                    (lit "the operation is ")
+                    (app (var trace.operation) (var event)))))))
+          (clause (pcon op-answered (pvar operation) (pvar response))
+            (match (app (var text.eq?) (app (var trace.operation) (var event)) (var operation))
+              (clause (pcon true)
+                (app (var trace.compare-v0)
+                  (app (var trace.response) (var event))
+                  (var response)
+                  (app (var text.join) (lit "the response of ") (var operation))))
+              (clause (pcon false)
+                (app (var trace-fails)
+                  (app (var text.join)
+                    (lit "the operation is ")
+                    (app (var trace.operation) (var event)))))))
+          (clause (pcon op-unanswered (pvar operation))
+            (match (app (var text.eq?) (app (var trace.operation) (var event)) (var operation))
+              (clause (pcon true)
+                (match (app (var trace.response) (var event))
+                  (clause (pcon field-missing) (var trace-holds))
+                  (clause (pwild)
+                    (app (var trace-fails)
+                      (app (var text.join) (var operation) (lit " was answered"))))))
+              (clause (pcon false)
+                (app (var trace-fails)
+                  (app (var text.join)
+                    (lit "the operation is ")
+                    (app (var trace.operation) (var event))))))))))))
+
+; the events that certainly match, in order. Events that cannot be told are not
+; among them: read trace.unclear beside it, or ask trace.count or trace.occurs
+(defterm
+  ((binding trace.certain
+      ()
+      (lam ((pvar trace) (pvar pattern))
+        (app (var list.filter)
+          (var trace)
+          (lam ((pvar event))
+            (match (app (var trace.matches) (var event) (var pattern))
+              (clause (pcon trace-holds) (var true))
+              (clause (pwild) (var false)))))))))
+
+; the events that cannot be told
+(defterm
+  ((binding trace.unclear
+      ()
+      (lam ((pvar trace) (pvar pattern))
+        (app (var list.filter)
+          (var trace)
+          (lam ((pvar event))
+            (match (app (var trace.matches) (var event) (var pattern))
+              (clause (pcon trace-unclear (pvar why)) (var true))
+              (clause (pwild) (var false)))))))))
+
+; how many events match; none when some event cannot be told
+(defterm
+  ((binding trace.count
+      ()
+      (lam ((pvar trace) (pvar pattern))
+        (match (app (var trace.unclear) (var trace) (var pattern))
+          (clause (pcon nil)
+            (app (var some)
+              (app (var list.length) (app (var trace.certain) (var trace) (var pattern)))))
+          (clause (pwild) (var none)))))))
+
+; --- combining answers: a failure wins, then an unclear answer ---
+(defterm
+  ((binding trace.both
+      ()
+      (lam ((pvar first) (pvar second))
+        (match (var first)
+          (clause (pcon trace-fails (pvar why)) (app (var trace-fails) (var why)))
+          (clause (pcon trace-unclear (pvar why))
+            (match (var second)
+              (clause (pcon trace-fails (pvar other)) (app (var trace-fails) (var other)))
+              (clause (pwild) (app (var trace-unclear) (var why)))))
+          (clause (pcon trace-holds) (var second)))))))
+
+(defterm
+  ((binding trace.all
+      ()
+      (lam ((pvar answers))
+        (app (var list.fold) (var answers) (var trace-holds) (var trace.both))))))
+
+; internal: unclear when some event cannot be told against the pattern
+(defterm
+  ((binding trace.clear-v0
+      ()
+      (lam ((pvar trace) (pvar pattern))
+        (match (app (var trace.unclear) (var trace) (var pattern))
+          (clause (pcon nil) (var trace-holds))
+          (clause (pcon cons (pvar event) (pvar rest))
+            (match (app (var trace.matches) (var event) (var pattern))
+              (clause (pcon trace-unclear (pvar why)) (app (var trace-unclear) (var why)))
+              (clause (pwild) (var trace-holds)))))))))
+
+; --- properties of one trace. `what` names the property in a failure. ---
+; at most `limit` events certainly match, and none is unclear
+(defterm
+  ((binding trace.at-most
+      ()
+      (lam ((pvar trace) (pvar pattern) (pvar limit) (pvar what))
+        (match (app (var lt) (var limit) (app (var list.length) (app (var trace.certain) (var trace) (var pattern))))
+          (clause (pcon true)
+            (app (var trace-fails)
+              (app (var text.join)
+                (var what)
+                (lit ": ")
+                (app (var text.from-int) (app (var list.length) (app (var trace.certain) (var trace) (var pattern))))
+                (lit " times, at most ")
+                (app (var text.from-int) (var limit))
+                (lit " allowed"))))
+          (clause (pcon false) (app (var trace.clear-v0) (var trace) (var pattern))))))))
+
+; some event certainly matches; unclear when none does and some event cannot be told
+(defterm
+  ((binding trace.occurs
+      ()
+      (lam ((pvar trace) (pvar pattern) (pvar what))
+        (match (app (var trace.certain) (var trace) (var pattern))
+          (clause (pcon cons (pvar event) (pvar rest)) (var trace-holds))
+          (clause (pcon nil)
+            (match (app (var trace.clear-v0) (var trace) (var pattern))
+              (clause (pcon trace-holds)
+                (app (var trace-fails) (app (var text.join) (var what) (lit ": never happened"))))
+              (clause (pvar answer) (var answer)))))))))
+
+; internal: one walk; `seen` says whether a `by` event occurred since the last reset
+(defterm
+  ((binding trace.scan-v0
+      ()
+      (lam ((pvar trace) (pvar pattern) (pvar by) (pvar reset?) (pvar seen) (pvar what))
+        (match (var trace)
+          (clause (pcon nil) (var trace-holds))
+          (clause (pcon cons (pvar event) (pvar rest))
+            (match (app (var trace.matches) (var event) (var pattern))
+              (clause (pcon trace-unclear (pvar why)) (app (var trace-unclear) (var why)))
+              (clause (pcon trace-holds)
+                (match (var seen)
+                  (clause (pcon true)
+                    (app (var trace.scan-v0)
+                      (var rest)
+                      (var pattern)
+                      (var by)
+                      (var reset?)
+                      (match (var reset?)
+                        (clause (pcon true) (var false))
+                        (clause (pcon false) (var seen)))
+                      (var what)))
+                  (clause (pcon false)
+                    (app (var trace-fails)
+                      (app (var text.join)
+                        (var what)
+                        (lit ": ")
+                        (app (var trace.show-event) (var event)))))))
+              (clause (pcon trace-fails (pvar no))
+                (match (app (var trace.matches) (var event) (var by))
+                  (clause (pcon trace-unclear (pvar why)) (app (var trace-unclear) (var why)))
+                  (clause (pcon trace-holds)
+                    (app (var trace.scan-v0)
+                      (var rest)
+                      (var pattern)
+                      (var by)
+                      (var reset?)
+                      (var true)
+                      (var what)))
+                  (clause (pcon trace-fails (pvar other))
+                    (app (var trace.scan-v0)
+                      (var rest)
+                      (var pattern)
+                      (var by)
+                      (var reset?)
+                      (var seen)
+                      (var what))))))))))))
+
+; every `pattern` event has a `by` event somewhere before it
+(defterm
+  ((binding trace.each-preceded
+      ()
+      (lam ((pvar trace) (pvar pattern) (pvar by) (pvar what))
+        (app (var trace.scan-v0)
+          (var trace)
+          (var pattern)
+          (var by)
+          (var false)
+          (var false)
+          (var what))))))
+
+; every `pattern` event has a `by` event somewhere after it
+(defterm
+  ((binding trace.each-followed
+      ()
+      (lam ((pvar trace) (pvar pattern) (pvar by) (pvar what))
+        (app (var trace.scan-v0)
+          (app (var list.reverse) (var trace))
+          (var pattern)
+          (var by)
+          (var false)
+          (var false)
+          (var what))))))
+
+; between two `pattern` events there is a `by` event
+(defterm
+  ((binding trace.separated
+      ()
+      (lam ((pvar trace) (pvar pattern) (pvar by) (pvar what))
+        (match (var trace)
+          (clause (pcon nil) (var trace-holds))
+          (clause (pcon cons (pvar event) (pvar rest))
+            (match (app (var trace.matches) (var event) (var pattern))
+              (clause (pcon trace-unclear (pvar why)) (app (var trace-unclear) (var why)))
+              (clause (pcon trace-holds)
+                (app (var trace.scan-v0)
+                  (var rest)
+                  (var pattern)
+                  (var by)
+                  (var true)
+                  (var false)
+                  (var what)))
+              (clause (pcon trace-fails (pvar no))
+                (app (var trace.separated) (var rest) (var pattern) (var by) (var what))))))))))
+
+; --- correlation. `keyed` lists (operation, position of its key argument);
+; events of other operations take no part. ---
+(defterm
+  ((binding trace.key-of
+      ()
+      (lam ((pvar event) (pvar keyed))
+        (match
+          (app (var list.find)
+            (var keyed)
+            (lam ((pvar entry))
+              (match (var entry)
+                (clause (ptuple (pvar operation) (pvar position))
+                  (app (var text.eq?) (var operation) (app (var trace.operation) (var event)))))))
+          (clause (pcon some (ptuple (pvar operation) (pvar position)))
+            (app (var some) (app (var trace.argument) (var event) (var position))))
+          (clause (pcon none) (var none)))))))
+
+; internal: the distinct observable keys, in order of first use
+(defterm
+  ((binding trace.keys-v0
+      ()
+      (lam ((pvar trace) (pvar keyed))
+        (app (var list.fold)
+          (var trace)
+          (var nil)
+          (lam ((pvar found) (pvar event))
+            (match (app (var trace.key-of) (var event) (var keyed))
+              (clause (pcon some (pcon field-shown (pvar key)))
+                (match (app (var list.contains?) (var found) (var key) (var text.eq))
+                  (clause (pcon true) (var found))
+                  (clause (pcon false)
+                    (app (var enum.append) (var found) (app (var cons) (var key) (var nil))))))
+              (clause (pwild) (var found)))))))))
+
+; internal: the events whose observable key is this one
+(defterm
+  ((binding trace.for-key-v0
+      ()
+      (lam ((pvar trace) (pvar keyed) (pvar key))
+        (app (var list.filter)
+          (var trace)
+          (lam ((pvar event))
+            (match (app (var trace.key-of) (var event) (var keyed))
+              (clause (pcon some (pcon field-shown (pvar k)))
+                (app (var text.eq?) (var k) (var key)))
+              (clause (pwild) (var false)))))))))
+
+; internal: listed events whose key is withheld, not data or missing
+(defterm
+  ((binding trace.unkeyed-v0
+      ()
+      (lam ((pvar trace) (pvar keyed))
+        (app (var list.filter)
+          (var trace)
+          (lam ((pvar event))
+            (match (app (var trace.key-of) (var event) (var keyed))
+              (clause (pcon some (pcon field-shown (pvar k))) (var false))
+              (clause (pcon some (pwild)) (var true))
+              (clause (pcon none) (var false)))))))))
+
+; the distinct keys, in order of first use; none when some listed event's key is not
+; observable, since that event may belong to any key
+(defterm
+  ((binding trace.keys
+      ()
+      (lam ((pvar trace) (pvar keyed))
+        (match (app (var trace.unkeyed-v0) (var trace) (var keyed))
+          (clause (pcon nil) (app (var some) (app (var trace.keys-v0) (var trace) (var keyed))))
+          (clause (pwild) (var none)))))))
+
+; one key's events; none when some listed event's key is not observable
+(defterm
+  ((binding trace.for-key
+      ()
+      (lam ((pvar trace) (pvar keyed) (pvar key))
+        (match (app (var trace.unkeyed-v0) (var trace) (var keyed))
+          (clause (pcon nil)
+            (app (var some) (app (var trace.for-key-v0) (var trace) (var keyed) (var key))))
+          (clause (pwild) (var none)))))))
+
+; `property` on each key's events; unclear when some listed event's key is not observable
+(defterm
+  ((binding trace.per-key
+      ()
+      (lam ((pvar trace) (pvar keyed) (pvar property))
+        (match (app (var trace.unkeyed-v0) (var trace) (var keyed))
+          (clause (pcon cons (pvar event) (pvar rest))
+            (app (var trace-unclear)
+              (app (var text.join)
+                (lit "the key of ")
+                (app (var trace.operation) (var event))
+                (lit " is not observable"))))
+          (clause (pcon nil)
+            (app (var trace.all)
+              (app (var list.map)
+                (app (var trace.keys-v0) (var trace) (var keyed))
+                (lam ((pvar key))
+                  (match
+                    (app (var property)
+                      (app (var trace.for-key-v0) (var trace) (var keyed) (var key)))
+                    (clause (pcon trace-fails (pvar why))
+                      (app (var trace-fails)
+                        (app (var text.join) (lit "key ") (var key) (lit ": ") (var why))))
+                    (clause (pcon trace-unclear (pvar why))
+                      (app (var trace-unclear)
+                        (app (var text.join) (lit "key ") (var key) (lit ": ") (var why))))
+                    (clause (pcon trace-holds) (var trace-holds))))))))))))
+
+; internal: the failure code of a run that failed, and whether a run was excluded
+(defterm
+  ((binding trace.ended-v0
+      ()
+      (lam ((pvar run))
+        (match (var run)
+          (clause (pcon explored-run (pvar ended) (pvar result) (pvar choices) (pvar trace))
+            (match (var ended)
+              (clause (pcon run-failed (pvar code)) (app (var some) (var code)))
+              (clause (pwild) (var none)))))))))
+
+(defterm
+  ((binding trace.excluded-v0?
+      ()
+      (lam ((pvar run))
+        (match (var run)
+          (clause (pcon explored-run (pvar ended) (pvar result) (pvar choices) (pvar trace))
+            (match (var ended)
+              (clause (pcon run-excluded) (var true))
+              (clause (pwild) (var false)))))))))
+
+; --- over the runs of explore.traced ---
+; the first run that does not hold: its path, the reason and its trace. An excluded
+; run is skipped; a run that failed at run time is reported whatever the property.
+(defterm
+  ((binding trace.first-failure
+      ()
+      (lam ((pvar runs) (pvar property))
+        (match (var runs)
+          (clause (pcon nil) (var none))
+          (clause (pcon cons (pvar run) (pvar rest))
+            (match (app (var trace.excluded-v0?) (var run))
+              (clause (pcon true) (app (var trace.first-failure) (var rest) (var property)))
+              (clause (pcon false)
+                (match (app (var trace.ended-v0) (var run))
+                  (clause (pcon some (pvar code))
+                    (app (var some)
+                      (app (var text.join)
+                        (lit "on path [")
+                        (app (var trace.path) (var run))
+                        (lit "]: the execution failed with ")
+                        (var code)
+                        (lit "; trace: ")
+                        (app (var trace.show) (app (var trace.events) (var run))))))
+                  (clause (pcon none)
+                    (match (app (var property) (app (var trace.events) (var run)))
+                      (clause (pcon trace-holds)
+                        (app (var trace.first-failure) (var rest) (var property)))
+                      (clause (pcon trace-fails (pvar why))
+                        (app (var some)
+                          (app (var text.join)
+                            (lit "on path [")
+                            (app (var trace.path) (var run))
+                            (lit "]: ")
+                            (var why)
+                            (lit "; trace: ")
+                            (app (var trace.show) (app (var trace.events) (var run))))))
+                      (clause (pcon trace-unclear (pvar why))
+                        (app (var some)
+                          (app (var text.join)
+                            (lit "on path [")
+                            (app (var trace.path) (var run))
+                            (lit "]: cannot tell, ")
+                            (var why)))))))))))))))
+
+; a check that every run holds; its failure names the first failing path
+(defterm
+  ((binding trace.check
+      ()
+      (lam ((pvar runs) (pvar label) (pvar property))
+        (match (app (var trace.first-failure) (var runs) (var property))
+          (clause (pcon none) (app (var check.true) (var true) (var label)))
+          (clause (pcon some (pvar message))
+            (app (var check.true)
+              (var false)
+              (app (var text.join) (var label) (lit ": ") (var message)))))))))

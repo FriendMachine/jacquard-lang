@@ -106,6 +106,7 @@ let () =
       ("behavior-review", Test_behavior_review.suite);
       ("exploration-log", Test_exploration_log.suite);
       ("branch-trace", Test_branch_trace.suite);
+      ("branch-review", Test_branch_review.suite);
       ("model-doc", Test_model_doc.suite);
       ("model-eval", Test_model_eval.suite);
       ("model-history", Test_model_history.suite);

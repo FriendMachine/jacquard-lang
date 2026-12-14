@@ -13,8 +13,8 @@ project shape from file names alone.
   Warp entry point, and gotchas; topic pages are in `skill/`. (Also
   discoverable as a project skill via `docs/SKILL.md`.)
 - `skill/`: the agent guide's topic pages (command reference, Code and
-  grammar, capabilities, Dist, Warp detail, identity and review,
-  native builds), listed in order in `skill/INDEX`.
+  grammar, capabilities, Dist, Warp detail with a worked exploration test,
+  identity and review, native builds), listed in order in `skill/INDEX`.
 - `tutorial.md`: runnable examples from literals through hashing and tooling.
 - `../demos/README.md`: demo catalog and what each demo proves.
 - `surface-syntax.md`: public `.jac` authoring syntax and its projection onto
@@ -62,7 +62,8 @@ project shape from file names alone.
 
 - `tutorial.md`: worked CLI examples.
 - `stdlib.md`: prelude, rings, library effects, and standard handlers.
-- `effect-payload-containment.md`: checked State/Throw/Emit payload constraints and successor migration.
+- `effect-payload-containment.md`: checked State/Throw/Emit payload
+  constraints and successor migration.
 - `effect-taxonomy.md`: ratified blessed effect names, schemas, risks, rings,
   interface compatibility, and user-effect governance.
 - `effect-review.md`: identity-first manifest and authority-diff review,
@@ -174,9 +175,10 @@ Read these together when reviewing the historical 0.1 candidate boundary:
 - `designs/abstract-types.md`: TYPE.0 design for opaque types: an `opaque
   type` marker whose constructors are sealed to the owning project, namespace
   ownership, verified bundle regions, `<opaque name>` display, and the TYPE.1
-  slices. TYPE.1 implements it; [`release/abstract-types/`](release/abstract-types/DECISION.md)
-  has the upgrade notes, and `demos/abstract-types` shows three libraries and
-  a client.
+  slices. TYPE.1 implements it;
+  [`release/abstract-types/`](release/abstract-types/DECISION.md) has the
+  upgrade notes, and `demos/abstract-types` shows three libraries and a
+  client.
 - `designs/allocation-limits.md`: DES.6 accepted design for RT.2: the
   alloc-v1 logical-allocation budget (`--alloc`, E0921) and registry ceilings.
 - `designs/behavioral-change-review.md`: DES.1 design proposal (not a
@@ -191,7 +193,8 @@ Read these together when reviewing the historical 0.1 candidate boundary:
 - `designs/execution-exploration.md`: DES.0 design proposal (not a contract)
   for recording an execution, forking one typed observation or named random
   choice under models, comparing the two executions, and exporting a hermetic
-  Warp regression case; with the EXP.1–EXP.5 and EXP.7 follow-up backlog and its reconciliation with existing tasks.
+  Warp regression case; with the EXP.1–EXP.5 and EXP.7 follow-up backlog and
+  its reconciliation with existing tasks.
 - `designs/model-dependencies.md`: DES.5 accepted design for MODEL.1: model
   documents with explicit assumptions, inputs and results, per-result
   dependency keys, and `jacquard model eval` with its result cache.
@@ -238,8 +241,9 @@ Read these together when reviewing the historical 0.1 candidate boundary:
 
 ## Effect Linearity Evidence
 
-- `release/effect-linearity/EVIDENCE.md`: EL.2-EL.4 scope, bounded affine-analysis
-  design, frozen stdlib modes, diagnostic provenance, and verification.
+- `release/effect-linearity/EVIDENCE.md`: EL.2-EL.4 scope, bounded
+  affine-analysis design, frozen stdlib modes, diagnostic provenance, and
+  verification.
 - `release/effect-linearity/MANIFEST.sha256`: reconstructible EL.2-EL.4 overlay
   on the completed EL.1 base.
 
@@ -251,8 +255,9 @@ Read these together when reviewing the historical 0.1 candidate boundary:
   published-head contract, offline mutation verification, and reproduction.
 - `release/effect-taxonomy/ET3-MANIFEST.sha256`: reconstructible ET.3 overlay on
   the validated ET.2 base; the ET.2 manifest remains unchanged.
-- `release/effect-taxonomy/ET4-EVIDENCE.md`: ET.4 opaque Secret runtime boundary,
-  explicit exposure contract, redaction guarantees, and adversarial evidence.
+- `release/effect-taxonomy/ET4-EVIDENCE.md`: ET.4 opaque Secret runtime
+  boundary, explicit exposure contract, redaction guarantees, and adversarial
+  evidence.
 - `release/effect-taxonomy/ET4-MANIFEST.sha256`: reconstructible ET.4 overlay on
   the validated ET.3 base; predecessor manifests remain unchanged.
 - `release/effect-taxonomy/ET5-EVIDENCE.md`: ET.5 fixed, environment-granted,
@@ -276,7 +281,8 @@ Read these together when reviewing the historical 0.1 candidate boundary:
 
 - `release/structured-concurrency/EVIDENCE.md`: final C0-C2 publication gate
   plus the shipped interpreted C3 typed-Channel runtime, exact identities,
-  schedule parity, counts, claim-to-test links, and the SC.17 correction pointer.
+  schedule parity, counts, claim-to-test links, and the SC.17 correction
+  pointer.
 - `release/structured-concurrency/SC17-EVIDENCE.md`: correction evidence proving
   direct and fail-fast cancellation cannot orphan nested scheduler work.
 - `release/structured-concurrency/COLLECT-SURFACE.md`: current-contract
@@ -356,13 +362,16 @@ Read these together when reviewing the historical 0.1 candidate boundary:
   counters, and exhaustive Warp evidence.
 - `release/governed-membranes/GM11-EVIDENCE.md`: GM.11 live Workspace membrane,
   exact facade-to-raw rows, governance verdict and audit ordering, late secret
-  exposure, raw-handler failure evidence, and explicit external-freshness limits.
+  exposure, raw-handler failure evidence, and explicit external-freshness
+  limits.
 - `release/governed-membranes/GM12A-EVIDENCE.md`: additive layer-aware
   governance verifier, same-operation forwarding across qualified membrane
-  layers, direct Call lineage, linear topology, and fail-closed authority evidence.
+  layers, direct Call lineage, linear topology, and fail-closed authority
+  evidence.
 - `release/governed-membranes/GM12B-EVIDENCE.md`: reusable unchanged-argument
   Workspace forwarding membrane, shared audit sequencing, affine same-op
-  handler evidence, native twins, and the exhaustive 50,000-case attenuation law.
+  handler evidence, native twins, and the exhaustive 50,000-case attenuation
+  law.
 - `release/governed-membranes/GM13A-EVIDENCE.md`: crash-safe single-use
   approval queue host core, canonical record/commit framing, authenticated
   actor rules, restart recovery, race evidence, and the explicit GM.13B bridge
@@ -402,10 +411,10 @@ Read these together when reviewing the historical 0.1 candidate boundary:
   review facts, and fail-closed higher-order/handler evidence.
 - `release/governed-membranes/GM17B-MANIFEST.sha256`: reconstructible GM.17B
   implementation overlay on exact integrated base `4b0670f`.
-- `release/governed-membranes/GM17C-EVIDENCE.md`: GM.17C pure, typed machine-review
-  classification over separate GM.17A dynamic and GM.17B static facts, including
-  source-root/attribution-chain changes, deterministic partial detail, and strict
-  rendering-only boundaries.
+- `release/governed-membranes/GM17C-EVIDENCE.md`: GM.17C pure, typed
+  machine-review classification over separate GM.17A dynamic and GM.17B static
+  facts, including source-root/attribution-chain changes, deterministic partial
+  detail, and strict rendering-only boundaries.
 - `release/governed-membranes/GM17C-MANIFEST.sha256`: reconstructible GM.17C
   implementation overlay on exact integrated base `b17c429`.
 - `release/governed-membranes/GM18-EVIDENCE.md`: GM.18 flagship Workspace

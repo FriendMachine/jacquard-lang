@@ -1,0 +1,5 @@
+PASS enter-explored/enter on every reply (1 check, 5 executions explored, complete)
+FAIL never-locked-out/a timeout never locks anyone out (5 executions explored, complete)
+  - paths that time out and stay shut: expected [], got [[scan=2, scan=1], [scan=2, scan=2]]
+PASS steady-explored/enter with no timeouts (1 check, 2 executions explored, complete)
+2 passed, 1 failed, 0 skipped, 0 refused

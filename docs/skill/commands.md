@@ -23,6 +23,10 @@ jac project run --project DIR ENTRY --allow console
 jac project test --project DIR --seed 42 --no-cache
 jac project build --project DIR ENTRY -o OUT
 jac project pin --project DIR
+jac project fmt --project DIR --write      # canonical project.jqd
+jac project hash --project DIR ENTRY       # KIND NAME HASH per binding
+jac project interface --project DIR        # context identity, interface-v1
+jac project bundle --project DIR -o BUNDLE # verifiable bundle
 
 # Public API identity: emit a source's interface-v1 manifest, verify a store
 # against one, or classify a change between two manifests.
@@ -51,11 +55,21 @@ jac infer enumerate MODEL.jac
 jac infer lw MODEL.jac --seed 42 --samples 100000
 jac dist-diff MODEL_A.jac MODEL_B.jac
 
+# Model documents (jacquard-model-v1): evaluate every named result, serving
+# unchanged ones from the cache, then say why a result is or is not current
+# (docs/designs/model-dependencies.md).
+jac model eval DOC.model
+jac model eval DOC.model --allow dist --seed 7 --json
+jac model explain DOC.model RESULT
+
 # Warp tests.
 jac test TESTS.jac --seed 42
 jac test TESTS.jac --seed 42 --exhaustive --budget 10000
 jac test TESTS.jac --cache-dir .jacquard-test-cache
 jac test TESTS.jac --allow fs --allow net --allow clock --allow console
+jac test --scaffold PROGRAM.jac > PROGRAM-explore-test.jac  # skill/warp.md
+jac test PROGRAM.jac PROGRAM-explore-test.jac --strict
+jac test PROGRAM.jac TESTS.jac --report report.json   # JSON, same verdicts
 
 # Content store, canonical-structure diff, traces, and tiers. A store keeps the
 # prelude and every installed declaration and records which prelude files

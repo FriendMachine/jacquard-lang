@@ -81,7 +81,14 @@ pattern     := "_" | name | literal | Constructor ["(" (patterns | labeled-patte
 labeled-patterns := label ":" pattern ("," label ":" pattern)* [","]
 type        := type-application | tuple-type | function-type | forall-type
 function-type := "(" types? ")" "->{" effects? ["|" row-var] "}" type
+escaped-name := "`" kind ":" kernel-name "`"
+kind        := "term" | "op" | "con" | "type" | "effect" | "tvar" | "rvar"
 ```
+
+An escaped name stands where a name of its kind may and selects that kind:
+`` `op:ask`("ship it?") `` calls an operation `ask` even when a constructor
+`Ask` is in scope, and `` `con:ask` `` is that constructor. The kernel name is
+the kebab-case spelling (`ask` for `Ask`, `mk-prompt` for `MkPrompt`).
 
 Indentation never determines structure. Calls, lists, tuples, and braced forms
 allow line breaks. After `=`, `:`, `->`, `then`, `else`, and `|>`, a newline is

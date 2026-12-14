@@ -182,7 +182,7 @@ declaration) installs nothing.
   $ printf 'aa(n) = mul(n, 2)\nbb(n) = nope(n)\n' > partial.jac
   $ jacquard store add appstore partial.jac
   partial.jac:2:9-13: error[E0301]: This reference names something that is not in scope.
-    Cause: No name named `nope` is in scope; nearby names are `code`, `done`, `none`.
+    Cause: No name named `nope` is in scope; nearby names are `none`, `code`, `done`.
     Next step: Correct the reference to an in-scope name or declaration.
   [1]
   $ cmp names-before-partial.jqd appstore/names.jqd && echo index-unchanged

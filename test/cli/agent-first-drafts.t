@@ -105,7 +105,7 @@ Unknown names from other languages suggest the Jacquard function first.
   $ jacquard check not.jac > not.out 2>&1; echo "exit:$?"
   exit:1
   $ sed -n 2p not.out
-    Cause: No name named `not` is in scope; nearby names are `bool.not`, `get`, `int`.
+    Cause: No name named `not` is in scope; nearby names are `bool.not`, `net`, `now`.
   $ printf 'same(a, b) = int.eq?(a, b)\n' > int-eq.jac
   $ jacquard check int-eq.jac > int-eq.out 2>&1; echo "exit:$?"
   exit:1

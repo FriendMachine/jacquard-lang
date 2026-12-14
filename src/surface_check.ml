@@ -170,7 +170,7 @@ let project_top (top : Surface_ast.top) =
 
 module String_set = Set.Make (String)
 
-let warning_case (pattern : Surface_ast.pat) name =
+let warning_case ?(binding_only = false) (pattern : Surface_ast.pat) name =
   let constructor =
     match Surface_name.to_pascal name with Some spelling -> spelling | None -> name
   in
@@ -184,9 +184,16 @@ let warning_case (pattern : Surface_ast.pat) name =
           which differs only in case."
          name constructor)
     ~next_step:
-      (Printf.sprintf
-         "Write `%s` to match the constructor, or rename the binding if it is meant to bind."
-         constructor)
+      (if binding_only then
+         (* DX.11: a `let` or a parameter takes no constructor to test *)
+         Printf.sprintf
+           "Rename the binding if it is meant to bind. To test for `%s`, use `match`: a `let` or a \
+            parameter does not choose between constructors."
+           constructor
+       else
+         Printf.sprintf
+           "Write `%s` to match the constructor, or rename the binding if it is meant to bind."
+           constructor)
     ~contrast:
       (Some
          (Diag.contrast
@@ -383,12 +390,12 @@ let rec long_quantifier_prefix_warnings (annotation : Surface_ast.ty) =
 let constructor_in_names names name =
   List.exists (fun entry -> entry.Resolve.kind = Resolve.KCon) (names.Resolve.lookup name)
 
-let rec lint_pat names constructors (pattern : Surface_ast.pat) =
+let rec lint_pat ?(binding_only = false) names constructors (pattern : Surface_ast.pat) =
   let nested =
     match pattern.it with
     | Surface_ast.PCon (_, args) | Surface_ast.PTuple args ->
-        List.concat_map (lint_pat names constructors) args
-    | Surface_ast.PAs (inner, _) -> lint_pat names constructors inner
+        List.concat_map (lint_pat ~binding_only names constructors) args
+    | Surface_ast.PAs (inner, _) -> lint_pat ~binding_only names constructors inner
     | Surface_ast.PWild | Surface_ast.PBind _ | Surface_ast.PLit _ | Surface_ast.PHole _ -> []
   in
   let here =
@@ -396,7 +403,7 @@ let rec lint_pat names constructors (pattern : Surface_ast.pat) =
     | Surface_ast.PBind name
       when Meta.surface_ref_kind pattern.meta <> Some "term"
            && (String_set.mem name constructors || constructor_in_names names name) ->
-        [ warning_case pattern name ]
+        [ warning_case ~binding_only pattern name ]
     | Surface_ast.PCon (_, args)
       when Meta.surface_form pattern.meta <> Some "labeled-pattern" && List.length args > 4 ->
         [ warning_wide pattern (List.length args) ]
@@ -405,10 +412,12 @@ let rec lint_pat names constructors (pattern : Surface_ast.pat) =
   here @ nested
 
 (* DOC.5: a function parameter that is a bare name binds by intent (`f(done)` beside a constructor
-   `Done`; constructor patterns are refused there), so W1201 is not raised for it; nested parameter
-   patterns are linted as match patterns are *)
+   `Done`; constructor patterns are refused there), so W1201 is not raised for it; names nested in
+   a parameter pattern are linted with the binding-only next step *)
 and lint_param names constructors (pattern : Surface_ast.pat) =
-  match pattern.it with Surface_ast.PBind _ -> [] | _ -> lint_pat names constructors pattern
+  match pattern.it with
+  | Surface_ast.PBind _ -> []
+  | _ -> lint_pat ~binding_only:true names constructors pattern
 
 let rec lint_expr names constructors (expression : Surface_ast.expr) =
   let pats patterns = List.concat_map (lint_param names constructors) patterns in
@@ -468,11 +477,11 @@ let rec lint_expr names constructors (expression : Surface_ast.expr) =
 and lint_block_item names constructors = function
   | Surface_ast.Expr expression -> lint_expr names constructors expression
   | Surface_ast.Let binding ->
-      lint_pat names constructors binding.binder
+      lint_pat ~binding_only:true names constructors binding.binder
       @ List.concat_map (lint_param names constructors) binding.params
       @ lint_expr names constructors binding.value
   | Surface_ast.Try item ->
-      Option.fold ~none:[] ~some:(lint_pat names constructors) item.binder
+      Option.fold ~none:[] ~some:(lint_pat ~binding_only:true names constructors) item.binder
       @ lint_expr names constructors item.value
 
 let lint_top names constructors (top : Surface_ast.top) =

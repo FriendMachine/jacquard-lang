@@ -160,27 +160,148 @@ let idiom_suggestions =
     ("any", "list.any?");
   ]
 
+(* DX.11: a namespace an agent brings from another language, mapped to the prelude's spelling *)
+let namespace_aliases =
+  [
+    ("string", "text");
+    ("str", "text");
+    ("integer", "int");
+    ("boolean", "bool");
+    ("array", "list");
+    ("vec", "list");
+    ("vector", "list");
+    ("dict", "map");
+    ("hashmap", "map");
+    ("maybe", "option");
+  ]
+
+let split_namespace name =
+  match String.rindex_opt name '.' with
+  | Some dot when dot > 0 && dot < String.length name - 1 ->
+      Some (String.sub name 0 dot, String.sub name (dot + 1) (String.length name - dot - 1))
+  | Some _ | None -> None
+
+let strip_mark name =
+  let length = String.length name in
+  if length > 1 && (name.[length - 1] = '?' || name.[length - 1] = '!') then
+    String.sub name 0 (length - 1)
+  else name
+
+(* DX.11: idioms whose target takes the same arguments in the same order, so the mistaken call
+   is fixed by the name alone *)
+let same_call_idioms =
+  [
+    "not";
+    "and";
+    "or";
+    "int.lt";
+    "int.gt";
+    "int.le?";
+    "int.lte";
+    "int.ge?";
+    "int.gte";
+    "list.len";
+    "list.size";
+    "text.len";
+    "text.size";
+    "list.first";
+  ]
+
+type suggestion = {
+  candidates : string list;
+      (** in-scope names, best first: at most three, each offered because it is close to the unknown
+          one *)
+  direct : bool;  (** the first candidate is the target of an idiom in [same_call_idioms] *)
+  twin : bool;
+      (** the first candidate is the one in-scope name that is the unknown name with `?` or `!`
+          added. Its kind and type are not known here, so the next step states that fact and makes
+          no claim that it fits *)
+  elsewhere : string list;
+      (** for a qualified name with no candidate: in-scope names with the same last segment under
+          another namespace *)
+}
+
 let suggestions ?(value_position = true) st ~locals name =
   let in_scope = List.sort_uniq String.compare (locals @ st.names.all_names ()) in
-  let idiom =
+  let known candidate = candidate <> name && List.mem candidate in_scope in
+  let respelled =
+    (* the same name with the prelude's namespace *)
+    match split_namespace name with
+    | Some (namespace, rest) -> (
+        match List.assoc_opt namespace namespace_aliases with
+        | Some prelude -> Some (prelude ^ "." ^ rest)
+        | None -> None)
+    | None -> None
+  in
+  let idiom name =
     match List.assoc_opt name idiom_suggestions with
-    | Some _ when not value_position -> []
-    | Some target when List.mem target in_scope -> [ target ]
+    | Some target when value_position && known target -> [ target ]
     | Some _ | None -> []
   in
-  idiom
-  @ List.filter
+  (* `int.lt` for `int.lt?` *)
+  let marked name = List.filter known [ name ^ "?"; name ^ "!" ] in
+  let unique names =
+    List.fold_left (fun acc c -> if List.mem c acc then acc else acc @ [ c ]) [] names
+  in
+  let twins = if value_position then marked name else [] in
+  let direct =
+    match idiom name with [ target ] when List.mem name same_call_idioms -> [ target ] | _ -> []
+  in
+  let twin = match (direct, idiom name, twins) with [], [], [ _ ] -> true | _ -> false in
+  (* listed first, without a claim that the name alone is the fix: the other idioms, another
+     language's prefix (`string.concat`), and that respelling's own idiom and marked twins. The
+     reference's position is not known here, so a dictionary such as `text.eq` may be among them *)
+  let likely =
+    if not value_position then []
+    else
+      idiom name @ twins
+      @
+      match respelled with
+      | Some spelling -> idiom spelling @ marked spelling @ List.filter known [ spelling ]
+      | None -> []
+  in
+  let first = unique (direct @ likely) in
+  let near =
+    List.filter_map
       (fun candidate ->
-        candidate <> name && (not (List.mem candidate idiom)) && edit_distance name candidate <= 2)
+        if candidate = name || List.mem candidate first then None
+        else
+          let distance = edit_distance name candidate in
+          if distance <= 2 then Some (distance, candidate) else None)
       in_scope
-  |> take 3
+    |> List.stable_sort (fun (a, _) (b, _) -> Int.compare a b)
+    |> List.map snd
+  in
+  let candidates = take 3 (first @ near) in
+  let elsewhere =
+    match (candidates, split_namespace name) with
+    | [], Some (_, last) when value_position ->
+        let under matches =
+          List.filter
+            (fun candidate ->
+              match split_namespace candidate with
+              | Some (_, other) -> matches other
+              | None -> false)
+            in_scope
+        in
+        (* the exact last segment first, then the same one without its `?` or `!` *)
+        let exact = under (String.equal last) in
+        let loose =
+          under (fun other -> other <> last && String.equal (strip_mark other) (strip_mark last))
+        in
+        take 3 (if exact <> [] then exact else loose)
+    | _ -> []
+  in
+  { candidates; direct = direct <> []; twin; elsewhere }
+
+let quoted names = String.concat ", " (List.map (Printf.sprintf "`%s`") names)
 
 let unknown st ~meta ~locals ~what name =
   (* idioms name functions: offer them only where a value is expected *)
   let value_position =
     match what with "name" | "a value" | "a term" | "term" -> true | _ -> false
   in
-  let candidates = suggestions ~value_position st ~locals name in
+  let { candidates; direct; twin; elsewhere } = suggestions ~value_position st ~locals name in
   let contrast =
     match candidates with
     | [ candidate ] ->
@@ -191,16 +312,31 @@ let unknown st ~meta ~locals ~what name =
     | [] | _ :: _ :: _ -> None
   in
   let cause =
-    match candidates with
-    | [] -> Printf.sprintf "No %s named `%s` is in scope." what name
-    | values ->
+    match (candidates, elsewhere) with
+    | [], [] -> Printf.sprintf "No %s named `%s` is in scope." what name
+    | [], others ->
+        Printf.sprintf "No %s named `%s` is in scope; under other prefixes there %s %s." what name
+          (match others with [ _ ] -> "is" | _ -> "are")
+          (quoted others)
+    | values, _ ->
         Printf.sprintf "No %s named `%s` is in scope; nearby names are %s." what name
-          (String.concat ", " (List.map (Printf.sprintf "`%s`") values))
+          (quoted values)
+  in
+  let next_step =
+    match candidates with
+    | first :: _ when direct -> Printf.sprintf "Write `%s`." first
+    | first :: _ when twin ->
+        Printf.sprintf
+          "`%s` is in scope: the `%c` is part of its name. Write it if that is the definition \
+           meant."
+          first
+          first.[String.length first - 1]
+    | _ -> "Correct the reference to an in-scope name or declaration."
   in
   report st
     (Diag.error ?span:(Meta.span meta) ~domain:Resolution ~code:"E0301"
-       ~summary:"This reference names something that is not in scope." ~cause
-       ~next_step:"Correct the reference to an in-scope name or declaration." ~contrast ())
+       ~summary:"This reference names something that is not in scope." ~cause ~next_step ~contrast
+       ())
 
 (** [reference_of diagnostic] recovers, from an E0301 produced by {!unknown}, an E0302 produced by
     {!kind_mismatch}, or an E0309 for a named call to an unresolved callee, the name the reference

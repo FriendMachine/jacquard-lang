@@ -504,6 +504,24 @@ let is_prelude_dictionary_type ctx h =
       | None -> false)
     [ "eq"; "ord"; "show"; "num" ]
 
+let is_dictionary_ty ctx t =
+  match repr t with TCon (h, _) -> is_prelude_dictionary_type ctx h | _ -> false
+
+(* DX.11: what to call when one of these prelude dictionaries was applied as if it were the
+   function; a dictionary not listed gets no advice. test/cli/prelude-name-hints.t checks the
+   functions named here. *)
+let dictionary_advice =
+  [
+    ("int.eq", "compare Ints with `eq(a, b)`");
+    ("text.eq", "compare Text with `text.eq?(a, b)`");
+    ( "int.ord",
+      "compare Ints with `int.lt?(a, b)`, `int.lte?(a, b)`, `int.gt?(a, b)` or `int.gte?(a, b)`" );
+    ("text.ord", "order Text with `text-compare(a, b)`");
+    ("int.show", "render an Int with `text.from-int(n)`");
+    ("text.show", "a Text is already text: use the value itself");
+    ("int.num", "do Int arithmetic with `int.add(a, b)`, `int.sub(a, b)` or `int.mul(a, b)`");
+  ]
+
 let is_text_ty ctx t =
   match repr t with TCon (identity, []) -> Hash.equal ctx.p_text identity | _ -> false
 
@@ -1955,6 +1973,9 @@ and infer_expr ?(immediate_transformer = false) ctx env ~(ambient : row ref) ~(r
              | _ -> Tier.KFn
            in
            ctx.tier_apps <- (frow, kind) :: ctx.tier_apps);
+          (* DX.11: read before the arguments are unified, so a type variable that an argument
+             fills with a dictionary does not count *)
+          let takes_dictionary = List.exists (is_dictionary_ty ctx) params in
           List.iteri
             (fun index ((arg : Kernel.expr), (expected, actual)) ->
               let what =
@@ -2002,6 +2023,16 @@ and infer_expr ?(immediate_transformer = false) ctx env ~(ambient : row ref) ~(r
                     let next_step =
                       (* DOC.5: `eq` and the other bare integer primitives take Int only *)
                       match Meta.name fn.meta with
+                      | _
+                        when is_dictionary_ty ctx actual
+                             && (not (is_dictionary_ty ctx expected))
+                             && takes_dictionary ->
+                          (* DX.11: `list.sort(int.ord, xs)` *)
+                          Printf.sprintf
+                            "this argument is a dictionary (%s) where the function takes %s; a \
+                             dictionary goes in the position the signature gives a dictionary \
+                             type, so check the order of the arguments"
+                            (show_ty ctx actual) (show_ty ctx expected)
                       | Some name
                         when (not (is_text_ty ctx actual && is_int_ty ctx expected))
                              || not (is_prelude_term ctx name fn) ->
@@ -2089,11 +2120,22 @@ and infer_expr ?(immediate_transformer = false) ctx env ~(ambient : row ref) ~(r
               (* DOC.5: a dictionary such as `int.eq` is a value passed to generic functions *)
               match repr t with
               | TCon (h, _) when is_prelude_dictionary_type ctx h ->
+                  (* DX.11: the advice names the function for this dictionary, when the prelude
+                     has one and the name still means the prelude's dictionary *)
+                  let advice =
+                    match Meta.name fn.meta with
+                    | Some name when is_prelude_term ctx name fn -> (
+                        match List.assoc_opt name dictionary_advice with
+                        | Some advice -> "; " ^ advice
+                        | None -> "")
+                    | Some _ | None -> ""
+                  in
                   Printf.sprintf
                     "%s is a dictionary that generic functions take as an argument (for example \
-                     `list.contains?(xs, x, int.eq)`), not a function; compare Ints with `eq(a, \
-                     b)` and Text with `text.eq?(a, b)`, and render an Int with `text.from-int(n)`"
+                     `list.contains?(xs, x, int.eq)` or `list.sort(xs, int.ord)`), not a \
+                     function%s"
                     (match Meta.name fn.meta with Some n -> "`" ^ n ^ "`" | None -> "This value")
+                    advice
               | _ -> "Apply only a function, constructor, effect operation, or resumption."
             in
             err ~meta ~next_step ~code:"E0802" "%s is not a function" (show_ty ctx t))

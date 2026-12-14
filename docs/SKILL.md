@@ -97,6 +97,12 @@ jac fmt PROGRAM.jac
 jac fmt PROGRAM.jac --write
 jac hash PROGRAM.jac
 
+# Look up a prelude name before guessing it (works offline).
+jac lookup explore.branch           # checked signature, or a declaration
+jac lookup state.                   # every name under a prefix
+jac lookup --example                # runnable examples by topic
+jac lookup --example explore > explore.jac && jac test explore.jac
+
 # More commands are in skill/commands.md (`jac --help` lists them all):
 #   jac project ...                     local projects (project.jqd)
 #   jac interface ...                   public API identity manifests

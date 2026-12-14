@@ -10,6 +10,15 @@ jac check PROGRAM.jac
 jac check PROGRAM.jac --print-sigs
 jac check PROGRAM.jac --manifest fs,net,console
 
+# Look up prelude names and runnable examples; reads only the prelude.
+jac lookup int.add                  # a term's checked signature
+jac lookup get                      # an operation, with its effect and mode
+jac lookup Option                   # a type's or an effect's declaration
+jac lookup explore.                 # the names under a prefix (40 at most)
+jac lookup state.get                # unknown: exit 1 and the nearest names
+jac lookup --example                # example topics
+jac lookup --example state > state.jac && jac test state.jac
+
 # Run, granting only named root effects.
 jac run PROGRAM.jac
 jac run PROGRAM.jac --allow console --allow net

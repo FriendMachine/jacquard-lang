@@ -50,8 +50,10 @@ the 0.3.0 surface it lacked (`try`, `opaque type`, scoped effect instances,
 by name, positional constructor field syntax (E1225), `text.join-list` and
 `text.slice` bounds, and current limits (the local `let rec` effect bug, E0610
 for `jac diff` on runnable files, `--manifest` checking only top-level
-expressions, formatter definition order, W1201 on parameters). Differences
-from the 0.3.0 release are marked **Since 0.3.0**. The source inventory is now
+expressions, formatter definition order, W1201 for a parameter named like a
+constructor; DOC.5 later stopped raising W1201 for a bare-name parameter, and
+a nested parameter pattern still raises it). Differences from the 0.3.0
+release are marked **Since 0.3.0**. The source inventory is now
 `1201 / 79 / 56`.
 
 EXP.1 adds `jacquard run --record LOG` (`docs/exploration-log.md`): the

@@ -435,6 +435,10 @@ accessors (`type Explore = | Plan(all: Int)` generates the accessor `explore.all
 could not load with its scaffold (a top-level expression, or two generated names that coincide, as
 for `valid?` beside `valid`). Evidence: `test/cli/test-scaffold.t`.
 
+A worked example, from `--scaffold` through a finished property, a pruning model and a failing
+path, is in the agent guide's [skill/warp.md](skill/warp.md#exploring-every-outcome-a-worked-example);
+the documentation tests run its commands and compare their output with the recorded copy.
+
 ### Traces: what the model was asked
 
 `explore.all` returns each execution's value and path. A test that needs to know what the

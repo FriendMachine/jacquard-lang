@@ -1,6 +1,6 @@
 ---
 name: jacquard
-description: Install and use Jacquard; write, check, run, format, hash, infer, test, and compile effect-typed, content-addressed .jac programs. Use for Jacquard surface syntax, capability manifests, handlers, discrete Dist models, Code values, Warp tests, canonical identity, replay, and native AOT builds. Topic pages under docs/skill/ cover the command reference, Code values and grammar, capabilities, Dist, Warp detail, identity and review, and native builds.
+description: Install and use Jacquard; write, check, run, format, hash, infer, test, and compile effect-typed, content-addressed .jac programs. Use for Jacquard surface syntax, capability manifests, handlers, discrete Dist models, Code values, Warp tests, canonical identity, replay, and native AOT builds. Topic pages in skill/ beside this file (docs/skill/ in the jacquard-lang repository) cover the command reference, Code values and grammar, capabilities, Dist, Warp detail with a worked exploration test, identity and review, and native builds.
 ---
 
 # Jacquard Standalone Guide
@@ -21,9 +21,11 @@ visible to the checker and tools:
   operations bind affine `Resume` values with static and runtime reuse checks.
 
 This core page covers what a first draft needs; the [topic pages](#topic-pages)
-under `skill/` hold reference material. Together they are self-contained for
-public use. A repository checkout is needed only to develop the OCaml
-implementation, not to install or write Jacquard.
+in `skill/` beside this file hold reference material. In the jacquard-lang
+repository they are under `docs/skill/`; a copy of this file on its own does
+not include them. Together they are self-contained for public use. A
+repository checkout is needed only to develop the OCaml implementation, not to
+install or write Jacquard.
 
 This guide describes the current `main` branch. Where it differs from the
 latest release (0.3.0), the difference is marked **Since 0.3.0**. Every
@@ -86,6 +88,9 @@ jac run PROGRAM.jac --fuel 1000000   # bounded: running out is E0919, exit 2
 # Warp tests.
 jac test TESTS.jac --seed 42
 jac test TESTS.jac --seed 42 --exhaustive --budget 10000
+jac test PROGRAM.jac TESTS.jac      # tests in their own file, program first
+jac test --scaffold PROGRAM.jac     # exploration-test skeleton (skill/warp.md)
+jac test PROGRAM.jac TESTS.jac --strict   # fail unfinished scaffolds
 
 # Format and identify code.
 jac fmt PROGRAM.jac
@@ -97,6 +102,7 @@ jac hash PROGRAM.jac
 #   jac interface ...                   public API identity manifests
 #   jac review run, jac relate          behavior and transcript comparison
 #   jac infer, jac dist-diff            Dist inference (skill/commands.md)
+#   jac model eval, jac model explain   model documents with cached results
 #   jac store, diff, replay, tiers      stores and traces (skill/commands.md)
 #   jac audit, governance, why-effect   governed Workspace review (skill/commands.md)
 #   jac build, jac export               native AOT and .jqd export (skill/native-and-carriers.md)
@@ -162,7 +168,8 @@ Common first-draft mistakes, with the form Jacquard expects:
   in a signature always lists its effects, `->{}` for none: `area : (Int, Int) ->{} Int`
   then `area(w, h) = int.mul(w, h)`; never `area(w, h) : Int = ...`. (Operations inside
   an `effect` declaration are the exception: they write a bare `->`, though a
-  function type inside an operation's parameters still writes `->{}`.)
+  function type in an operation's parameters or result still writes `->{}`:
+  `pick : (Int) -> (Int) ->{} Int`.)
 - Tuples have no `.0`/`.1` access: destructure with `let (a, b) = pair` or
   `match pair { | (a, b) -> ... }`.
 - An operation clause names its continuation with `resume`, and the clause
@@ -178,6 +185,30 @@ Common first-draft mistakes, with the form Jacquard expects:
 - A parameter named like a constructor (`done` beside `Done`) binds a value; in
   a match arm a lowercase pattern also binds, so write `Done` to match the
   constructor.
+- An operation whose name is also a constructor's lowercase name loses to the
+  constructor when called: with the prelude's `Ask` (of `Verdict`) in scope,
+  `jac check` on a call `ask("ship it?")` to your own `ask` operation reports
+  W0301 ("a constructor wins in value position") and E0802 ("verdict is not
+  a function"). Call it by a kind-tagged name, `` `op:ask`(...) ``; the
+  `effect` declaration and the handler clause keep the bare name. Other kinds
+  are tagged the same way (`` `term:...` ``, `` `con:...` ``); the full list
+  is in the grammar ([skill/code-and-grammar.md](skill/code-and-grammar.md)).
+
+```jacquard doctest=skill-kind-tag mode=run fixture=skill-kind-tag.jac stdout=skill-kind-tag.stdout stderr=empty exit=0
+multi effect Oracle where {
+  ask : (Text) -> Bool
+}
+
+answer-yes(body) =
+  handle body() {
+    | return value -> value
+    | ask(question) resume k -> k(True)
+  }
+
+agree() = `op:ask`("ship it?")
+
+answer-yes(agree)
+```
 
 ```jacquard doctest=skill-first-draft mode=check fixture=skill-first-draft.jac stdout=skill-first-draft.stdout stderr=empty exit=0
 type Status = | Done | Pending
@@ -601,8 +632,17 @@ effects. This is why one unchanged policy can run under real, replay, dry-run,
 scripted, hostile, or probabilistic handlers.
 
 Each world effect is installed only by its root grant (`--allow console`,
-`fs`, `net`, `clock`, or `secret`); the full vocabulary and the authority rules
-are in [skill/capabilities-and-host.md](skill/capabilities-and-host.md).
+`fs`, `net`, `clock`, or `secret`). Three more root grants are easy to miss;
+when one is missing, E0814 names it:
+
+- `--allow dist` answers a `sample` that no inference driver handles, such as
+  a top-level `sample(UniformInt(1, 6))`; add `--seed` for a repeatable run. A
+  model run inside `dist.enumerate` needs no grant.
+- `--allow eval` lets `eval-code` run a `Code` value.
+- `--allow infer` lets `complete` request a model completion.
+
+The full vocabulary and the authority rules are in
+[skill/capabilities-and-host.md](skill/capabilities-and-host.md).
 
 The world operations are called directly:
 
@@ -751,7 +791,10 @@ Useful assertions include `check.true`, `check.eq`, `check.some`,
 A case that performs zero checks warns. In sampled property mode, `observe` is
 not conditioning; use `--exhaustive` when the property depends on observation.
 
-Posterior checks and the test cache are covered in [skill/warp.md](skill/warp.md).
+[skill/warp.md](skill/warp.md) has a worked exploration test, the governance
+caveat for posterior checks, and what the test cache reruns; posterior and
+distribution-equality checks themselves are in section 8 of
+`docs/warp-testing.md`.
 The scripted world handlers (`console.scripted`, `fs.in-memory`,
 `net.scripted`, `clock.fixed`) are listed under Standard Prelude above.
 
@@ -760,12 +803,27 @@ resulting row is exactly `{Check}`, it is a hermetic test. `Eval` has no
 in-language hermetic discharger, so eval-dependent behavior belongs in a CLI
 transcript test rather than a Warp unit test.
 
-To check failure handling exhaustively, explore every outcome of your own effect (it must be
-declared `multi`: exploring resumes each continuation once per outcome): write a
-forwarding handler that answers each operation with `explore.branch(site, [outcome, ...])` and pass
-the code under test to `explore.all`, which returns one `(value, path)` per execution;
-`jacquard test` prints how many executions each case explored and whether exploration was
-complete (see docs/warp-testing.md, "Exploring every outcome of your own effect").
+To check failure handling exhaustively, explore every outcome of your own
+effect. It must be declared `multi`: exploring resumes each continuation once
+per outcome. A forwarding handler answers each operation with
+`explore.branch(site, outcomes)`, of type
+`forall a. (Text, List a) ->{Explore} a`: the `Text` site names the choice and
+the list holds the outcomes to try. `explore.all(thunk)` returns
+`List (a, List Text)`, one `(value, path)` per completed execution, where the
+path labels each choice `site=index`, counting outcomes from 0:
+`["scan=2", "scan=0"]` took outcome 2 at the first `scan` choice and outcome 0
+at the second. An empty outcome list prunes: that execution ends with no
+result and is not counted.
+
+`jac test --scaffold PROGRAM.jac` prints the handler and, for each function it
+can explore, a `Case` with TODO markers; save it as its own file and run
+`jac test PROGRAM.jac TESTS.jac`. Files load in the order given, program
+first, so the tests see the program's definitions without an import.
+`jacquard test` prints how many executions each case explored and whether
+exploration was complete, and `--strict` fails a test that still has scaffold
+TODOs or whose exploration completed no execution.
+[skill/warp.md](skill/warp.md) works through one example, including a failing
+path.
 
 ## Failure Modes And Limits
 
@@ -857,8 +915,8 @@ complete (see docs/warp-testing.md, "Exploring every outcome of your own effect"
 
 ## Topic Pages
 
-Reference material lives in topic pages under `skill/`. Read one when the
-task needs it:
+Reference material lives in topic pages in `skill/` beside this file. Read
+one when the task needs it:
 
 - [skill/commands.md](skill/commands.md): read this when you need a command or
   flag not shown above, or what `relate`, `tiers`, `audit`, or `governance`
@@ -870,8 +928,10 @@ task needs it:
   Workspace layers.
 - [skill/dist.md](skill/dist.md): read this when you write a probabilistic
   model or run `jac infer`.
-- [skill/warp.md](skill/warp.md): read this when you test posteriors or
-  distribution equality, or need to know what the Warp cache reruns.
+- [skill/warp.md](skill/warp.md): read this when you write an exploration
+  test (`--scaffold`, `explore.branch`, pruning, a failing path), need the
+  governance caveat for `check.posterior`, or need to know what the Warp
+  cache reruns.
 - [skill/review-and-identity.md](skill/review-and-identity.md): read this when
   you hash, rely on formatter ordering, diff canonical structure, or replay a
   trace.

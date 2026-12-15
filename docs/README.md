@@ -14,7 +14,8 @@ project shape from file names alone.
   discoverable as a project skill via `docs/SKILL.md`.)
 - `skill/`: the agent guide's topic pages (command reference, Code and
   grammar, capabilities, Dist, Warp detail with a worked exploration test,
-  identity and review, native builds), listed in order in `skill/INDEX`.
+  an end-to-end verification walkthrough, identity and review, native
+  builds), listed in order in `skill/INDEX`.
 - `tutorial.md`: runnable examples from literals through hashing and tooling.
 - `../demos/README.md`: demo catalog and what each demo proves.
 - `surface-syntax.md`: public `.jac` authoring syntax and its projection onto

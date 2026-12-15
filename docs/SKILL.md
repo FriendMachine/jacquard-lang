@@ -829,7 +829,8 @@ first, so the tests see the program's definitions without an import.
 exploration was complete, and `--strict` fails a test that still has scaffold
 TODOs or whose exploration completed no execution.
 [skill/warp.md](skill/warp.md) works through one example, including a failing
-path.
+path, and [skill/walkthrough.md](skill/walkthrough.md) continues from a
+scaffold to a trace property, a branch review and an exported regression.
 
 ## Failure Modes And Limits
 
@@ -938,6 +939,11 @@ one when the task needs it:
   test (`--scaffold`, `explore.branch`, pruning, a failing path), need the
   governance caveat for `check.posterior`, or need to know what the Warp
   cache reruns.
+- [skill/walkthrough.md](skill/walkthrough.md): read this when you verify a
+  change end to end: one small program from a test scaffold through a trace
+  property, a failing execution, a review of two versions with a declared
+  exception, and an exported regression. `jac lookup --example trace` prints
+  its finished test.
 - [skill/review-and-identity.md](skill/review-and-identity.md): read this when
   you hash, rely on formatter ordering, diff canonical structure, or replay a
   trace.

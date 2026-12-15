@@ -18,6 +18,7 @@ jac lookup explore.                 # the names under a prefix (40 at most)
 jac lookup state.get                # unknown: exit 1 and the nearest names
 jac lookup --example                # example topics
 jac lookup --example state > state.jac && jac test state.jac
+jac lookup --example trace          # the test that skill/walkthrough.md builds
 
 # Run, granting only named root effects.
 jac run PROGRAM.jac

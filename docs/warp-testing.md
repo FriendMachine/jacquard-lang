@@ -702,8 +702,13 @@ Markers are looked for per top-level test: the cases of one `Group` share its de
 one marker anywhere in the group makes each of its cases unfinished.
 
 A strict run that discovers no test at all prints `UNFINISHED no test was discovered`, and
-one in which every test was skipped or refused prints `UNFINISHED no test ran`. The
-closing line counts unfinished tests, and any of these makes the run exit 1. A test that prunes
+one in which every test was skipped or refused prints `UNFINISHED no test ran`. A strict run
+in which some tests ran but others were skipped or refused (a world test without its
+`--allow` grants) verified only part of the suite: after the closing line it prints, for
+example, `UNFINISHED partial run: 1 test did not run (1 refused, 0 skipped)`. Skipped and
+refused tests are treated alike, as for `no test ran`: neither ran. The closing line counts
+unfinished tests, and any of these makes the run exit 1. An ordinary run reports the same
+counts on its closing line and exits as before. A test that prunes
 some paths on purpose and still completes an execution passes. Strict mode does not judge
 whether a property you wrote is a good one. Evidence: `test/cli/test-strict.t`.
 
@@ -765,11 +770,15 @@ One entry of `tests` per verdict the run prints, in the same order:
 | `failures` | for `fail`: `checks`, the failed checks' messages, and `error`, the runtime error or `null`, as printed. A case that fails under `--schedules` stops at the failing schedule: its `detail` says which, and its count covers the runs up to it |
 
 `totals` are the numbers of the closing line (`unfinished` counts only under `--strict`) and of
-the cache line (`cache_hits`, `ran`; without a cache every entry counts as `ran`).
+the cache line (`cache_hits`, `ran`; without a cache every entry counts as `ran`). `partial` is
+`null` when every entry reached a verdict, and otherwise says how many did not run:
+`{"did_not_run": N, "refused": R, "skipped": S}`. It is filled in whether or not the run is
+strict; under `--strict` a non-null `partial` makes the run exit 1.
 `capped_explorations` is the number of explorations that stopped at their limit during this
 suite, caught or not. `exit` is the process's exit status and follows from the rest: 1 for a
-failure, a capped exploration, or under `--strict` an unfinished entry or a run in which no
-test reached a verdict (`passed`, `failed`, `incomplete` and `unfinished` are all zero);
+failure, a capped exploration, or under `--strict` an unfinished entry, a run in which no
+test reached a verdict (`passed`, `failed`, `incomplete` and `unfinished` are all zero), or a
+partial run (`partial` is not `null`);
 2 for an incomplete test; otherwise 0. A test that yields no case has one entry under its own
 name with status `no-checks`.
 

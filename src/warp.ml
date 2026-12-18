@@ -1955,6 +1955,17 @@ let report_run ~strict ~seed ~schedules ~prop_mode ~cache ~(entries : Yojson.Saf
               ("cache_hits", `Int totals.hits);
               ("ran", `Int totals.ran);
             ] );
+        (* a run in which some test did not reach a verdict verified only part of the suite;
+           filled in whether or not the run is strict, as [unfinished] is *)
+        ( "partial",
+          if totals.skipped + totals.refused = 0 then `Null
+          else
+            `Assoc
+              [
+                ("did_not_run", `Int (totals.skipped + totals.refused));
+                ("refused", `Int totals.refused);
+                ("skipped", `Int totals.skipped);
+              ] );
         ("tests_discovered", `Int discovered);
         ("capped_explorations", `Int capped);
         ("exit", `Int exit);

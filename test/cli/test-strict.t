@@ -320,3 +320,41 @@ A strict run in which every test is refused ran nothing.
   0 passed, 0 failed, 0 skipped, 1 refused, 0 unfinished
   UNFINISHED no test ran: every test was skipped or refused
   exit:1
+
+A strict run in which some tests ran and others were refused or skipped verified only
+part of the suite: it says so and exits 1. An ordinary run is unchanged.
+
+  $ cat > mixed.jac <<'EOF'
+  > ok : Test
+  > ok = Case("fine", fn () -> check.true(True, "fine"))
+  > printing : WorldTest
+  > printing = Wcase("prints a line", fn () -> {
+  >   println("hello")
+  >   check.true(True, "printed")
+  > })
+  > EOF
+  $ jacquard test --no-cache mixed.jac; echo "exit:$?"
+  PASS ok/fine (1 check)
+  REFUSED printing: requires --allow console,fs,clock,net
+  1 passed, 0 failed, 0 skipped, 1 refused
+  exit:0
+  $ jacquard test --strict --no-cache mixed.jac --report mixed.json; echo "exit:$?"
+  PASS ok/fine (1 check)
+  REFUSED printing: requires --allow console,fs,clock,net
+  1 passed, 0 failed, 0 skipped, 1 refused, 0 unfinished
+  UNFINISHED partial run: 1 test did not run (1 refused, 0 skipped)
+  exit:1
+  $ grep -A5 '"partial"' mixed.json
+    "partial": { "did_not_run": 1, "refused": 1, "skipped": 0 },
+    "tests_discovered": 2,
+    "capped_explorations": 0,
+    "exit": 1
+  }
+  $ grep '"exit"' mixed.json
+    "exit": 1
+  $ jacquard test --strict --no-cache --allow console --allow fs --allow clock --allow net mixed.jac; echo "exit:$?"
+  PASS ok/fine (1 check)
+  hello
+  PASS printing/prints a line (1 check)
+  2 passed, 0 failed, 0 skipped, 0 refused, 0 unfinished
+  exit:0

@@ -313,6 +313,7 @@ the closing line; `exit` follows from the rest.
       "cache_hits": 0,
       "ran": 10
     },
+    "partial": null,
     "tests_discovered": 10,
     "capped_explorations": 1,
     "exit": 1

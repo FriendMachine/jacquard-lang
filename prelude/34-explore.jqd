@@ -5,64 +5,81 @@
 ; The path labels each choice site=index. An empty outcome list ends that execution.
 ; explore.up-to stops after `limit` executions; an exploration that reaches its
 ; limit before every outcome was explored is a runtime failure (E0905), never a
-; partial result, so no test can pass on executions it skipped. Each completed
-; exploration reports its execution count to the test runner through the hidden
-; explore.note-v0 builtin, which also raises that failure.
+; partial result, so no test can pass on executions it skipped.
+; TEST.10: each exploration reports its evidence to the test runner through hidden
+; builtins as it runs: explore.begin-v0 gives it an id, explore.at-v0 names the path
+; of each execution it resumes, explore.completed-v0 and explore.pruned-v0 count
+; completed and pruned executions, and explore.note-v1 ends it (and raises the
+; E0905 failure). An exploration begun and never ended was abandoned: an effect such
+; as abort escaped it, and the runner does not credit a test that relies on it.
 (defeffect explore () (op explore.branch ((tref text) (tapp (tref list) (tvar a))) (tvar a)))
 
-(defterm ((binding explore.note-v0 () (quote (builtin-marker explore.note-v0)))))
+(defterm ((binding explore.begin-v0 () (quote (builtin-marker explore.begin-v0)))))
+(defterm ((binding explore.at-v0 () (quote (builtin-marker explore.at-v0)))))
+(defterm ((binding explore.completed-v0 () (quote (builtin-marker explore.completed-v0)))))
+(defterm ((binding explore.pruned-v0 () (quote (builtin-marker explore.pruned-v0)))))
+(defterm ((binding explore.note-v1 () (quote (builtin-marker explore.note-v1)))))
 
 (defterm ((binding explore.default-limit () (lit 10000))))
 
 ; one outcome after another at a choice site, threading the executions left and
 ; stopping as soon as an execution beyond the limit would complete; result:
-; (executions newest first, executions left, capped)
+; (executions newest first, executions left, capped). A site offered no outcome
+; at all prunes the execution.
 (defterm ((binding explore.each-v0 ()
-  (lam ((pvar k) (pvar site) (pvar outcomes) (pvar i) (pvar path) (pvar left) (pvar acc) (pvar capped))
+  (lam ((pvar id) (pvar k) (pvar site) (pvar outcomes) (pvar i) (pvar path) (pvar left) (pvar acc) (pvar capped))
     (match (var capped)
       (clause (pcon true) (tuple (var acc) (var left) (var true)))
       (clause (pcon false)
         (match (var outcomes)
-          (clause (pcon nil) (tuple (var acc) (var left) (var false)))
+          (clause (pcon nil)
+            (let nonrec (pwild)
+              (match (app (var eq) (var i) (lit 0))
+                (clause (pcon true) (app (var explore.pruned-v0) (var id)))
+                (clause (pcon false) (tuple)))
+              (tuple (var acc) (var left) (var false))))
           (clause (pcon cons (pvar o) (pvar rest))
-            (match
-              (app (app (var k) (var o))
-                (app (var cons)
-                  (app (var text.concat) (var site)
-                    (app (var text.concat) (lit "=") (app (var text.from-int) (var i))))
-                  (var path))
-                (var left))
-              (clause (ptuple (pvar found) (pvar left-after) (pvar capped-after))
-                (app (var explore.each-v0) (var k) (var site) (var rest) (app (var add) (var i) (lit 1))
-                  (var path) (var left-after) (app (var list.append) (var found) (var acc))
-                  (var capped-after))))))))))))
+            (let nonrec (pvar step)
+              (app (var cons)
+                (app (var text.concat) (var site)
+                  (app (var text.concat) (lit "=") (app (var text.from-int) (var i))))
+                (var path))
+              (let nonrec (pwild) (app (var explore.at-v0) (var id) (var step))
+                (match (app (app (var k) (var o)) (var step) (var left))
+                  (clause (ptuple (pvar found) (pvar left-after) (pvar capped-after))
+                    (app (var explore.each-v0) (var id) (var k) (var site) (var rest)
+                      (app (var add) (var i) (lit 1))
+                      (var path) (var left-after) (app (var list.append) (var found) (var acc))
+                      (var capped-after))))))))))))))
 
 ; a completed execution counts against the limit; one beyond it caps the exploration
 (defterm ((binding explore.run-v0 ()
-  (lam ((pvar thunk))
+  (lam ((pvar id) (pvar thunk))
     (handle (app (var thunk))
       (ret (pvar v)
         (lam ((pvar path) (pvar left))
           (match (app (var lt) (var left) (lit 1))
             (clause (pcon true) (tuple (var nil) (var left) (var true)))
             (clause (pcon false)
-              (tuple
-                (app (var cons) (tuple (var v) (app (var list.reverse) (var path))) (var nil))
-                (app (var sub) (var left) (lit 1))
-                (var false))))))
+              (let nonrec (pwild) (app (var explore.completed-v0) (var id))
+                (tuple
+                  (app (var cons) (tuple (var v) (app (var list.reverse) (var path))) (var nil))
+                  (app (var sub) (var left) (lit 1))
+                  (var false)))))))
       (opclause explore.branch ((pvar site) (pvar outcomes)) k
         (lam ((pvar path) (pvar left))
-          (app (var explore.each-v0) (var k) (var site) (var outcomes) (lit 0) (var path) (var left)
-            (var nil) (var false)))))))))
+          (app (var explore.each-v0) (var id) (var k) (var site) (var outcomes) (lit 0) (var path)
+            (var left) (var nil) (var false)))))))))
 
 (defterm ((binding explore.up-to ()
   (lam ((pvar limit) (pvar thunk))
-    (match (app (app (var explore.run-v0) (var thunk)) (var nil) (var limit))
-      (clause (ptuple (pvar newest-first) (pwild) (pvar capped))
-        (let nonrec (pwild)
-          (app (var explore.note-v0) (app (var list.length) (var newest-first))
-            (app (var bool.not) (var capped)))
-          (app (var list.reverse) (var newest-first)))))))))
+    (let nonrec (pvar id) (app (var explore.begin-v0) (var limit))
+      (match (app (app (var explore.run-v0) (var id) (var thunk)) (var nil) (var limit))
+        (clause (ptuple (pvar newest-first) (pwild) (pvar capped))
+          (let nonrec (pwild)
+            (app (var explore.note-v1) (var id) (app (var list.length) (var newest-first))
+              (app (var bool.not) (var capped)))
+            (app (var list.reverse) (var newest-first))))))))))
 
 (defterm ((binding explore.all ()
   (lam ((pvar thunk)) (app (var explore.up-to) (var explore.default-limit) (var thunk))))))

@@ -140,7 +140,11 @@ let fresh =
     "div";
     "div-real";
     "eq";
-    "explore.note-v0";
+    "explore.at-v0";
+    "explore.begin-v0";
+    "explore.completed-v0";
+    "explore.note-v1";
+    "explore.pruned-v0";
     "governance.effect-order-key";
     "governance.fresh-audit-run-id";
     "governance.require-audit-run-id";

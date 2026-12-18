@@ -219,6 +219,10 @@ The run exits 1 because one test failed.
 
 `explore.all` stops after 10,000 executions and fails (E0905) rather than
 return part of the list; `explore.up-to(limit, thunk)` sets another limit.
+Handle `abort` inside the explored thunk: one that escapes `explore.all`
+abandons the exploration (a fallback such as `abort.or(..., [])` then makes the
+check vacuous), so the ordinary run adds a note and `--strict` reports the test
+`UNFINISHED`.
 The limits, nested explorations, `--strict` and the `--report` JSON are
 described in [warp-testing.md](../warp-testing.md), section 6.
 

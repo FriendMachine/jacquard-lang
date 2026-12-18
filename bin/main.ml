@@ -3420,9 +3420,10 @@ let strict_arg =
         ~doc:
           "Credit only finished tests (TEST.9): a test that still reaches a scaffold marker \
            (scaffold.todo-outcomes, scaffold.todo-property, scaffold.todo-argument), makes no \
-           checks, or explores without completing an execution is reported UNFINISHED, and so is a \
-           run that discovers no test, a run in which no test ran, and a partial run in which some \
-           test was skipped or refused. Any of these exits 1.")
+           checks, explores without completing an execution, or relies on an exploration that an \
+           effect escaped before it finished is reported UNFINISHED, and so is a run that \
+           discovers no test, a run in which no test ran, and a partial run in which some test was \
+           skipped or refused. Any of these exits 1.")
 
 let report_arg =
   Arg.(
@@ -3430,11 +3431,12 @@ let report_arg =
     & opt (some string) None
     & info [ "report" ] ~docv:"FILE"
         ~doc:
-          "Also write the run as JSON to FILE (TEST.6; format jacquard-test-report, version 1): \
-           one entry per reported verdict with its checks, exploration count, cache provenance and \
-           unfinished-scaffold state, then the totals and the exit status. What the run prints and \
-           its exit status do not change. FILE is removed first and is written only when the suite \
-           ran to its summary.")
+          "Also write the run as JSON to FILE (TEST.6; format jacquard-test-report, version 2): \
+           one entry per reported verdict with its checks, its explorations (each with its limit, \
+           completed, pruned and abandoned paths, and the path of a failing check), cache \
+           provenance and unfinished-scaffold state, then the totals, whether the run was partial, \
+           and the exit status. What the run prints and its exit status do not change. FILE is \
+           removed first and is written only when the suite ran to its summary.")
 
 let scaffold_arg =
   Arg.(

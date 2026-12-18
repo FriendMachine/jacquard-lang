@@ -13,10 +13,10 @@ tier land here on purpose, like the sigs goldens.
   effectful             58  12%
   data                  24   5%
   
-  == call sites: 1772 applications ==
+  == call sites: 1777 applications ==
   constructor          484  27%
   op-perform            78   4%
-  fn pure              911  51%
+  fn pure              916  51%
   fn row-poly          183  10%
   fn effectful         116   6%
     abort                2

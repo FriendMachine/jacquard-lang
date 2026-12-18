@@ -332,9 +332,49 @@ val invocation_active : ctx -> bool
 val set_coverage_tracking : ctx -> bool -> unit
 (** [set_coverage_tracking ctx enabled] enables or disables term-reference coverage bookkeeping. *)
 
-val note_exploration : ctx -> executions:int -> complete:bool -> unit
-(** [note_exploration ctx ~executions ~complete] records one exploration in the current scope
-    (WARP.1): executions sum; the scope is complete only while every report is. *)
+(** {2 Exploration evidence (WARP.1, TEST.4, TEST.10)} *)
+
+type exploration_status = Exploring | Explored_complete | Explored_capped | Explored_abandoned
+
+type exploration = {
+  xid : int;
+  xlimit : int option;
+  mutable xcompleted : int;
+  mutable xpruned : int option;  (** [None]: the driver does not count pruned paths *)
+  mutable xstatus : exploration_status;
+  mutable xat : Value.t option;
+      (** the choice path of the execution running now, newest choice first (a list of text) *)
+  mutable xfailing : Value.t option;
+      (** the path at the first failed check made while this exploration was open *)
+  mutable xresumed_outside : bool;
+      (** an enclosing exploration resumed an execution while this one was still exploring, so this
+          one's executions were continued once per outer outcome *)
+}
+(** One exploration's evidence, as the prelude's [explore.*] combinators report it. *)
+
+val begin_exploration : ctx -> limit:int option -> int
+(** [begin_exploration ctx ~limit] opens one exploration and returns its id. *)
+
+val exploration_at : ctx -> int -> Value.t -> unit
+(** [exploration_at ctx id path] records the choice path of the execution about to resume. *)
+
+val exploration_completed : ctx -> int -> unit
+(** [exploration_completed ctx id] counts one completed execution of [id]. *)
+
+val exploration_pruned : ctx -> int -> unit
+(** [exploration_pruned ctx id] counts one path of [id] ended by an empty outcome list. *)
+
+val finish_exploration : ctx -> int -> executions:int -> complete:bool -> unit
+(** [finish_exploration ctx id ~executions ~complete] ends [id]: complete, or stopped at its limit.
+*)
+
+val note_exploration : ctx -> limit:int -> executions:int -> complete:bool -> unit
+(** [note_exploration ctx ~limit ~executions ~complete] records an exploration a native driver began
+    and finished at once; it counts no pruned paths. *)
+
+val exploration_check_failed : ctx -> unit
+(** [exploration_check_failed ctx] records the current path in every open exploration that has no
+    failing path yet; a check just failed. *)
 
 val capped_explorations : ctx -> int
 (** [capped_explorations ctx] counts the explorations that stopped at their limit during the run of
@@ -343,10 +383,14 @@ val capped_explorations : ctx -> int
 val empty_explorations : ctx -> int
 (** [empty_explorations ctx] counts the explorations that completed no execution in this run. *)
 
-val with_fresh_exploration : ctx -> (unit -> 'a) -> 'a * (int * bool) option
-(** [with_fresh_exploration ctx f] runs [f] in a fresh exploration scope and returns the summed
-    [(executions, complete)] it recorded, or [None] when it explored nothing. The enclosing scope is
-    restored, unchanged, even when [f] raises. *)
+val abandoned_explorations : ctx -> int
+(** [abandoned_explorations ctx] counts the explorations begun and never finished in this run (an
+    effect escaped them), plus one per read of a top-level value whose computation saw one. *)
+
+val with_fresh_exploration : ctx -> (unit -> 'a) -> 'a * exploration list
+(** [with_fresh_exploration ctx f] runs [f] in a fresh exploration scope and returns the
+    explorations begun in it, oldest first; each still open when [f] returns is judged abandoned.
+    The enclosing scope is restored, unchanged, even when [f] raises. *)
 
 (** {2 The model boundary (TRACE.2, docs/designs/observable-branches.md §4)} *)
 

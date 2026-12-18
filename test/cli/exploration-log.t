@@ -24,7 +24,7 @@ Recording changes nothing the run prints or returns.
   600
   $ cat coin.log
   jacquard-exploration-log format=1
-  program source=29c1f7c0d493a4d92ed093198ab04adb7936d853c5f8e89d803895cfcde96eee core=0.3.0 prelude=3c90dbfce495e283b4d1b1de3c3ecc5a65f99c3be3ea02e21fe0fe5c8545951b engine=interpreter
+  program source=29c1f7c0d493a4d92ed093198ab04adb7936d853c5f8e89d803895cfcde96eee core=0.3.0 prelude=c073c1d883d385b652ac111c22210ec7ae18ca98bdec6d516a80262706387b7d engine=interpreter
   seed 3
   grants bytes=12
   console,dist

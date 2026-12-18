@@ -1,5 +1,6 @@
 `jacquard test --report FILE` writes the run as JSON (TEST.6): format
-`jacquard-test-report`, version 1.
+`jacquard-test-report`, version 2. Each test that explored lists its explorations, each with its
+limit, completed, pruned and abandoned paths, and whether it was capped (TEST.10).
 
   $ export JACQUARD_PRELUDE=../../prelude
   $ cat > pay.jac <<'EOF'
@@ -77,7 +78,7 @@ the closing line; `exit` follows from the rest.
   $ cat report.json
   {
     "format": "jacquard-test-report",
-    "version": 1,
+    "version": 2,
     "run": {
       "strict": false,
       "seed": 1,
@@ -99,9 +100,26 @@ the closing line; `exit` follows from the rest.
           "executions": 9,
           "complete": true,
           "counts": "completed-executions",
-          "schedules": null
+          "schedules": null,
+          "distinct_executions": 9,
+          "abandoned": 0,
+          "explorations": [
+            {
+              "run": 1,
+              "limit": 9,
+              "completed": 9,
+              "pruned": 0,
+              "abandoned": 0,
+              "capped": false,
+              "ended": "complete",
+              "failing_path": null,
+              "abandoned_on": null,
+              "resumed_outside": false
+            }
+          ]
         },
         "empty_exploration": false,
+        "abandoned_exploration": false,
         "cached": false,
         "unfinished": [],
         "unresolved": [],
@@ -121,9 +139,62 @@ the closing line; `exit` follows from the rest.
           "executions": 12,
           "complete": true,
           "counts": "completed-executions",
-          "schedules": null
+          "schedules": null,
+          "distinct_executions": 12,
+          "abandoned": 0,
+          "explorations": [
+            {
+              "run": 1,
+              "limit": 10000,
+              "completed": 3,
+              "pruned": 0,
+              "abandoned": 0,
+              "capped": false,
+              "ended": "complete",
+              "failing_path": null,
+              "abandoned_on": null,
+              "resumed_outside": false
+            },
+            {
+              "run": 1,
+              "limit": 10000,
+              "completed": 3,
+              "pruned": 0,
+              "abandoned": 0,
+              "capped": false,
+              "ended": "complete",
+              "failing_path": null,
+              "abandoned_on": null,
+              "resumed_outside": false
+            },
+            {
+              "run": 1,
+              "limit": 10000,
+              "completed": 3,
+              "pruned": 0,
+              "abandoned": 0,
+              "capped": false,
+              "ended": "complete",
+              "failing_path": null,
+              "abandoned_on": null,
+              "resumed_outside": false
+            },
+            {
+              "run": 1,
+              "limit": 10000,
+              "completed": 3,
+              "pruned": 0,
+              "abandoned": 0,
+              "capped": false,
+              "ended": "complete",
+              "failing_path": null,
+              "abandoned_on": null,
+              "resumed_outside": false
+            }
+          ]
         },
         "empty_exploration": false,
+        "abandoned_exploration": false,
         "cached": false,
         "unfinished": [],
         "unresolved": [],
@@ -143,9 +214,26 @@ the closing line; `exit` follows from the rest.
           "executions": 9,
           "complete": true,
           "counts": "completed-executions",
-          "schedules": null
+          "schedules": null,
+          "distinct_executions": 9,
+          "abandoned": 0,
+          "explorations": [
+            {
+              "run": 1,
+              "limit": 10000,
+              "completed": 9,
+              "pruned": 0,
+              "abandoned": 0,
+              "capped": false,
+              "ended": "complete",
+              "failing_path": null,
+              "abandoned_on": null,
+              "resumed_outside": false
+            }
+          ]
         },
         "empty_exploration": false,
+        "abandoned_exploration": false,
         "cached": false,
         "unfinished": [],
         "unresolved": [],
@@ -165,9 +253,26 @@ the closing line; `exit` follows from the rest.
           "executions": 0,
           "complete": true,
           "counts": "completed-executions",
-          "schedules": null
+          "schedules": null,
+          "distinct_executions": 0,
+          "abandoned": 0,
+          "explorations": [
+            {
+              "run": 1,
+              "limit": 10000,
+              "completed": 0,
+              "pruned": 1,
+              "abandoned": 0,
+              "capped": false,
+              "ended": "complete",
+              "failing_path": null,
+              "abandoned_on": null,
+              "resumed_outside": false
+            }
+          ]
         },
         "empty_exploration": true,
+        "abandoned_exploration": false,
         "cached": false,
         "unfinished": [ "scaffold-marker", "no-completed-execution" ],
         "unresolved": [ "scaffold.todo-outcomes", "scaffold.todo-property" ],
@@ -187,9 +292,26 @@ the closing line; `exit` follows from the rest.
           "executions": 5,
           "complete": false,
           "counts": "completed-executions",
-          "schedules": null
+          "schedules": null,
+          "distinct_executions": 5,
+          "abandoned": 0,
+          "explorations": [
+            {
+              "run": 1,
+              "limit": 5,
+              "completed": 5,
+              "pruned": 0,
+              "abandoned": 0,
+              "capped": true,
+              "ended": "capped",
+              "failing_path": null,
+              "abandoned_on": null,
+              "resumed_outside": false
+            }
+          ]
         },
         "empty_exploration": false,
+        "abandoned_exploration": false,
         "cached": false,
         "unfinished": [],
         "unresolved": [],
@@ -210,6 +332,7 @@ the closing line; `exit` follows from the rest.
         "cases": null,
         "exploration": null,
         "empty_exploration": false,
+        "abandoned_exploration": false,
         "cached": false,
         "unfinished": [],
         "unresolved": [],
@@ -227,6 +350,7 @@ the closing line; `exit` follows from the rest.
         "cases": null,
         "exploration": null,
         "empty_exploration": false,
+        "abandoned_exploration": false,
         "cached": false,
         "unfinished": [ "no-checks" ],
         "unresolved": [],
@@ -246,9 +370,26 @@ the closing line; `exit` follows from the rest.
           "executions": 1,
           "complete": true,
           "counts": "completed-executions",
-          "schedules": null
+          "schedules": null,
+          "distinct_executions": 1,
+          "abandoned": 0,
+          "explorations": [
+            {
+              "run": 1,
+              "limit": 10000,
+              "completed": 1,
+              "pruned": 0,
+              "abandoned": 0,
+              "capped": false,
+              "ended": "complete",
+              "failing_path": null,
+              "abandoned_on": null,
+              "resumed_outside": false
+            }
+          ]
         },
         "empty_exploration": false,
+        "abandoned_exploration": false,
         "cached": false,
         "unfinished": [],
         "unresolved": [],
@@ -268,9 +409,26 @@ the closing line; `exit` follows from the rest.
           "executions": 9,
           "complete": true,
           "counts": "completed-executions",
-          "schedules": null
+          "schedules": null,
+          "distinct_executions": 9,
+          "abandoned": 0,
+          "explorations": [
+            {
+              "run": 1,
+              "limit": 10000,
+              "completed": 9,
+              "pruned": 0,
+              "abandoned": 0,
+              "capped": false,
+              "ended": "complete",
+              "failing_path": null,
+              "abandoned_on": null,
+              "resumed_outside": false
+            }
+          ]
         },
         "empty_exploration": false,
+        "abandoned_exploration": false,
         "cached": false,
         "unfinished": [],
         "unresolved": [],
@@ -293,9 +451,26 @@ the closing line; `exit` follows from the rest.
           "executions": 0,
           "complete": true,
           "counts": "completed-executions",
-          "schedules": null
+          "schedules": null,
+          "distinct_executions": 0,
+          "abandoned": 0,
+          "explorations": [
+            {
+              "run": 1,
+              "limit": 10000,
+              "completed": 0,
+              "pruned": 1,
+              "abandoned": 0,
+              "capped": false,
+              "ended": "complete",
+              "failing_path": null,
+              "abandoned_on": null,
+              "resumed_outside": false
+            }
+          ]
         },
         "empty_exploration": true,
+        "abandoned_exploration": false,
         "cached": false,
         "unfinished": [ "no-completed-execution" ],
         "unresolved": [],
@@ -393,9 +568,9 @@ Under `--schedules` a count is a sum over the scheduled runs, and says so.
           "executions": 27,
           "complete": true,
           "counts": "completed-executions-summed-over-schedules",
-          "schedules": 3
+          "schedules": 3,
   $ grep '"schedules"' sched.json | sort -u
-          "schedules": 3
+          "schedules": 3,
       "schedules": 3,
 
 A test that runs out of a budget is an entry too.
@@ -557,15 +732,27 @@ that is not valid UTF-8 is still written as valid JSON.
   exit:1
   $ grep "world explores\|nine/nine" world.out
   PASS explores/world explores (1 check, 9 executions explored, complete)
-  PASS nine/nine executions (schedules: 3, seed 1, 27 executions explored, complete)
+  PASS nine/nine executions (schedules: 3, seed 1, 9 executions explored in each of 3 schedules, complete)
   $ grep -A12 '"name": "explores/world explores' world.json | grep -E '"(executions|counts|schedules)"'
           "executions": 9,
           "counts": "completed-executions",
-          "schedules": null
+          "schedules": null,
   $ grep -A12 '"name": "nine/nine' world.json | grep -E '"(executions|counts|schedules)"'
           "executions": 27,
           "counts": "completed-executions-summed-over-schedules",
-          "schedules": 3
+          "schedules": 3,
+
+The sum over schedules is not coverage: each schedule repeats the same nine choices, so the
+distinct count is nine, and there is one record per exploration and run.
+
+  $ grep -A60 '"name": "nine/nine' world.json | grep -E '"(distinct_executions|run|completed)"'
+          "distinct_executions": 9,
+              "run": 1,
+              "completed": 9,
+              "run": 2,
+              "completed": 9,
+              "run": 3,
+              "completed": 9,
   $ LC_ALL=C grep -c "a...b" world.json
   1
   $ LC_ALL=C grep -c "$(printf '\377')" world.json

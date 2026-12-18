@@ -1,5 +1,5 @@
 (project-v1
   (name "applications-suite")
   (requires (core "0.2"))
-  (deps (dep (as dice) (path "../dice-coach") (pin #b4fe08056ca788b5d8dca88e1a545173d3396f0ca538b3de5892236c3c39c34f)) (dep (as display) (path "../shared") (pin #985fb86e4b86d2df0b47dca72fc0a42c44ab151a691f881a0f8baa89f1f72bb4)) (dep (as picnic) (path "../picnic-planner") (pin #2453b1f54d1e9f841d2e06118fee3ea6b20b08fb7b72daea321a0e6830f70b92)))
+  (deps (dep (as dice) (path "../dice-coach") (pin #d43879163e8613242500c61952a7aa29e54632cf5bec30fa3b4fdd10fe745620)) (dep (as display) (path "../shared") (pin #ce21f29a9c78b8a83c59663db861ca696341313c8c9e20751162ca4969f1e8fa)) (dep (as picnic) (path "../picnic-planner") (pin #b7f7fff8bfb7dd40860ab2d85d16861511ca032a5d983bd6bd0abf0dfa3119e9)))
   (entries (test interaction (units "interaction-tests.jac"))))

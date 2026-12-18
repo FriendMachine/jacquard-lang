@@ -248,9 +248,11 @@ execution more is `capped`.
 
 An exploration inside an explored thunk runs once per outer execution, and every one of them is
 counted: two outer executions and four inner ones under each make ten. The count is a number of
-executions run, not of distinct paths. Seeded schedules run the case once each, so three schedules
-report three times as many. An exploration that an outer handler abandons never ends, so it
-reports nothing.
+executions run, not of distinct paths. Seeded schedules run the case once each and repeat the
+same choices, so the line gives the count of one run, not three times as many. An exploration
+that an outer handler abandons never ends: it reports no count, and the runner notes that it was
+abandoned, the path it escaped from and what it completed first (`jacquard test --strict` does
+not credit the case).
 
   $ cat > more.jac <<'EOF'
   > multi effect Flip where {
@@ -280,12 +282,15 @@ reports nothing.
   > EOF
   $ jacquard test --no-cache more.jac; echo "exit:$?"
   PASS abandoned/an outer handler abandons the rest (1 check)
+    note: exploration 1 was abandoned on path [flip=1] after 1 completed execution: an effect escaped it before it finished; `jacquard test --strict` fails this test
   PASS nested/an exploration inside each execution (1 check, 10 executions explored, complete)
   2 passed, 0 failed, 0 skipped, 0 refused
   exit:0
   $ jacquard test --no-cache --seed 1 --schedules 3 more.jac; echo "exit:$?"
   PASS abandoned/an outer handler abandons the rest (schedules: 3, seed 1)
-  PASS nested/an exploration inside each execution (schedules: 3, seed 1, 30 executions explored, complete)
+    note: exploration 1 (schedule 1) was abandoned on path [flip=1] after 1 completed execution: an effect escaped it before it finished; `jacquard test --strict` fails this test
+    note: 2 more explorations abandoned; `jacquard test --strict` fails this test
+  PASS nested/an exploration inside each execution (schedules: 3, seed 1, 10 executions explored in each of 3 schedules, complete)
   2 passed, 0 failed, 0 skipped, 0 refused
   exit:0
 

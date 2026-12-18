@@ -128,25 +128,43 @@ let test_cache_entry_roundtrip () =
   (* one multi-outcome entry (the group shape) round-trips verdicts, displays, coverage *)
   let key = Warp.version ^ "|case|deadbeef" in
   let coverage = [ Hash.of_string "x"; Hash.of_string "y" ] in
-  let outcomes =
-    List.mapi
-      (fun i v ->
-        ( Printf.sprintf "g/case-%d" i,
-          v,
-          (if i = 0 then Some "prop: 5 cases" else None),
-          coverage,
-          (* TEST.4: explored counts round-trip, with and without a note, complete or capped *)
-          (match i with
-          | 0 -> Some (129, true)
-          | 1 -> Some (5, false)
-          | _ -> None),
-          (* TEST.9: the number of empty explorations round-trips, with and without a count *)
-          match i with
-          | 0 -> 2
-          | 2 -> 1
-          | _ -> 0 ))
-      cases
+  let exploration ?(run = 1) ?(pruned = Some 0) ?failing_path ?abandoned_on
+      ?(resumed_outside = false) ended completed =
+    {
+      Warp.run;
+      limit = Some 10000;
+      completed;
+      pruned;
+      ended;
+      failing_path;
+      abandoned_on;
+      resumed_outside;
+    }
   in
+  let outcome i verdict =
+    {
+      Warp.display = Printf.sprintf "g/case-%d" i;
+      verdict = Some verdict;
+      note = (if i = 0 then Some "prop: 5 cases" else None);
+      coverage;
+      cached = false;
+      (* TEST.4, TEST.10: exploration records round-trip, every ending and optional field *)
+      explored =
+        (match i with
+        | 0 ->
+            [
+              exploration Warp.Complete 129 ~failing_path:[ "a=0"; "b=1" ];
+              exploration ~run:2 ~pruned:None Warp.Complete 129 ~resumed_outside:true;
+            ]
+        | 1 -> [ exploration Warp.Capped 5; exploration Warp.Abandoned 0 ~abandoned_on:[] ]
+        | 2 -> [ exploration Warp.Abandoned 1 ~abandoned_on:[ "flip=1" ] ]
+        | _ -> []);
+      (* TEST.9, TEST.10: the counts of empty and abandoned explorations round-trip *)
+      empty = (match i with 0 -> 2 | 2 -> 1 | _ -> 0);
+      abandoned = (match i with 1 -> 3 | _ -> 0);
+    }
+  in
+  let outcomes = List.mapi outcome cases in
   let printed = Printer.print (Warp.entry_form ~key ~outcomes) in
   match Reader.parse_one ~file:"entry.jqd" printed with
   | Error ds -> Eval_support.fail_diags "reparse" ds
@@ -156,13 +174,16 @@ let test_cache_entry_roundtrip () =
           Alcotest.(check string) "key" key k;
           Alcotest.(check int) "outcome count" (List.length outcomes) (List.length back);
           List.iter2
-            (fun (d, v, n, c, e, m) (d', v', n', c', e', m') ->
-              Alcotest.(check bool) "explored" true (e = e');
-              Alcotest.(check int) "empty explorations" m m';
-              Alcotest.(check string) "display" d d';
-              Alcotest.(check bool) "verdict" true (v = v');
-              Alcotest.(check bool) "note" true (n = n');
-              Alcotest.(check int) "coverage size" (List.length c) (List.length c'))
+            (fun (o : Warp.outcome) (o' : Warp.outcome) ->
+              Alcotest.(check bool) "explored" true (o.explored = o'.explored);
+              Alcotest.(check int) "empty explorations" o.empty o'.empty;
+              Alcotest.(check int) "abandoned explorations" o.abandoned o'.abandoned;
+              Alcotest.(check string) "display" o.display o'.display;
+              Alcotest.(check bool) "verdict" true (o.verdict = o'.verdict);
+              Alcotest.(check bool) "note" true (o.note = o'.note);
+              Alcotest.(check bool) "read back as cached" true o'.cached;
+              Alcotest.(check int)
+                "coverage size" (List.length o.coverage) (List.length o'.coverage))
             outcomes back
       | None -> Alcotest.failf "entry did not round-trip:\n%s" printed)
 
@@ -174,10 +195,12 @@ let test_cache_entry_roundtrip () =
    because an earlier driver drew every value of such a range from one end (or outside it), so a
    cached pass could be vacuous; to warp-v7 when cached outcomes began recording explored
    execution counts (TEST.4); and to warp-v8 because a property none of whose cases made a check
-   was cached as a pass, and outcomes now record explorations that completed nothing (TEST.9). Entries under every earlier epoch stay readable under their exact
-   keys and are never reused. *)
+   was cached as a pass, and outcomes now record explorations that completed nothing (TEST.9); and
+   to warp-v9 because an exploration abandoned by an escaping effect reported nothing, so a cached
+   pass could be vacuous, and outcomes now record one evidence record per exploration (TEST.10).
+   Entries under every earlier epoch stay readable under their exact keys and are never reused. *)
 let test_cache_version_invalidates_pre_sc17_entries () =
-  Alcotest.(check string) "driver cache epoch" "warp-v8" Warp.version;
+  Alcotest.(check string) "driver cache epoch" "warp-v9" Warp.version;
   let member = Hash.of_string "sc17-nested-cancellation" in
   let current_key = Warp.cache_key_string (Warp.Hermetic ("display-only", member)) in
   List.iter
@@ -195,7 +218,20 @@ let test_cache_version_invalidates_pre_sc17_entries () =
             (Sys.readdir cache_dir);
           Unix.rmdir cache_dir)
         (fun () ->
-          let outcomes = [ ("old/result", Warp.Pass 1, None, [], None, 0) ] in
+          let outcomes =
+            [
+              {
+                Warp.display = "old/result";
+                verdict = Some (Warp.Pass 1);
+                note = None;
+                coverage = [];
+                cached = false;
+                explored = [];
+                empty = 0;
+                abandoned = 0;
+              };
+            ]
+          in
           Warp.cache_store ~cache_dir:(Some cache_dir) old_key outcomes;
           Alcotest.(check bool)
             (epoch ^ " entry remains readable under its exact old key")
@@ -205,11 +241,36 @@ let test_cache_version_invalidates_pre_sc17_entries () =
             (epoch ^ " entry is not reused by the corrected driver")
             true
             (Option.is_none (Warp.cache_lookup ~cache_dir:(Some cache_dir) current_key))))
-    [ "warp-v1"; "warp-v2"; "warp-v3"; "warp-v4"; "warp-v5"; "warp-v6"; "warp-v7" ]
+    [ "warp-v1"; "warp-v2"; "warp-v3"; "warp-v4"; "warp-v5"; "warp-v6"; "warp-v7"; "warp-v8" ]
+
+(* TEST.10: an entry written in the warp-v8 shape (one summed explored count) is never read as
+   this version's, even under this version's exact key: the runner runs the test again *)
+let test_cache_old_shape_is_ignored () =
+  let key = Warp.cache_key_string (Warp.Hermetic ("display", Hash.of_string "old-shape")) in
+  let cache_dir = Filename.temp_dir ~perms:0o700 "jacquard-warp-old-shape-" ".cache" in
+  Fun.protect
+    ~finally:(fun () ->
+      Array.iter (fun name -> Sys.remove (Filename.concat cache_dir name)) (Sys.readdir cache_dir);
+      Unix.rmdir cache_dir)
+    (fun () ->
+      let path = Filename.concat cache_dir (Hash.to_hex (Hash.of_string key) ^ ".jqd") in
+      List.iter
+        (fun outcome ->
+          let oc = open_out_bin path in
+          Printf.fprintf oc
+            "(test-cache-entry (key %S) (outcome (display \"t/c\") (verdict (pass 1)) (coverage)%s))\n"
+            key outcome;
+          close_out oc;
+          Alcotest.(check bool)
+            ("a warp-v8 entry is not read: " ^ outcome)
+            true
+            (Option.is_none (Warp.cache_lookup ~cache_dir:(Some cache_dir) key)))
+        [ ""; " (explored 2 complete)"; " (explored 0 complete) (empty 1)"; " (empty 1)" ])
 
 let test_cache_evidence () =
   test_cache_entry_roundtrip ();
-  test_cache_version_invalidates_pre_sc17_entries ()
+  test_cache_version_invalidates_pre_sc17_entries ();
+  test_cache_old_shape_is_ignored ()
 
 (* the prelude's constructor by its pinned identity *)
 let prelude_constructor name args =
@@ -454,8 +515,8 @@ let test_schedule_seed_splitting_and_cache_identity () =
         ~program:(Hash.of_string "bounded-schedule-test")
         ~root_seed:42 ~test_seed:77 ~schedules:1 ~replay_command thunk
     with
-    | Ok (verdict, _, _) -> verdict
-    | Error error -> Alcotest.fail error
+    | Ok (verdict, _, _), _ -> verdict
+    | Error error, _ -> Alcotest.fail error
   in
   match verdict with
   | Warp.Fail { soft = []; hard = Some hard } ->

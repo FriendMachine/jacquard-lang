@@ -291,9 +291,9 @@ Runs on:
 - tags named `jacquard-core-*`
 - manual dispatch with a chosen branch, tag, or commit
 
-Required check before tagging 0.3 release candidates:
+Required check before tagging 0.4 release candidates:
 
-- `Release Evidence / Reproduce 0.3 evidence`
+- `Release Evidence / Reproduce 0.4 evidence`
 
 The workflow has three jobs. `Identify candidate` resolves the commit it
 reproduces (for a manual dispatch, the dispatched ref, not the dispatching
@@ -303,9 +303,9 @@ exactly that commit:
 
 ```sh
 JACQUARD_RELEASE_REF=HEAD \
-JACQUARD_RELEASE_BASE=f296ec1333072a1bdddb53f707eef836926cdb43 \
+JACQUARD_RELEASE_BASE=60b0c4151ea60373b831294ec22a6c89065d3473 \
 JACQUARD_RELEASE_STAGES=core|gm12b|native-clang|native-gcc \
-scripts/release/reproduce-0.3.sh
+scripts/release/reproduce-0.4.sh
 ```
 
 Every stage first checks the clean checkout, the release manifests and
@@ -314,11 +314,11 @@ tests, doctests, parser depth, formatting, version, installer, demo and
 gauntlet evidence; `gm12b` the GM.12B proof; `native-clang` and `native-gcc`
 the runtime memory, differential, leak and fuzz evidence for one compiler.
 Without `JACQUARD_RELEASE_STAGES` the script runs everything in one pass, as a
-local reproduction does. Each stage uploads `docs/release/0.3/` and its
-generated evidence from `.scratch/release/0.3/` as an artifact named
-`jacquard-release-0.3-evidence-<run>-<stage>`.
+local reproduction does. Each stage uploads `docs/release/0.4/` and its
+generated evidence from `.scratch/release/0.4/` as an artifact named
+`jacquard-release-0.4-evidence-<run>-<stage>`.
 
-The required check, `Reproduce 0.3 evidence`, passes only when a prior pass is
+The required check, `Reproduce 0.4 evidence`, passes only when a prior pass is
 reused or every stage passed. After a full reproduction it then uploads a
 marker artifact, `release-evidence-pass-<commit>-<base>`, naming the
 reproduced commit and the candidate base. It runs even when the run is
@@ -345,7 +345,7 @@ stale head. A cancelled run leaves no marker, so if that head is tagged anyway
 its tag reproduces in full, unless another successful release push run of the
 same commit left one. Tag and dispatch runs are never cancelled.
 
-The script verifies the 0.3 and 0.2 manifests at their tags, that the
+The script checks the 0.4 manifest against the release base, then verifies the 0.3 and 0.2 manifests at their tags, that the
 published 0.2 and 0.3 documents are unchanged since those tags
 (`scripts/release/check-frozen-releases.sh`, which the development gate also
 runs), and every historical publication before running the build, test,
@@ -424,9 +424,9 @@ eval "$(opam env)"
 scripts/release/package-binary.sh
 ```
 
-The public installer is `scripts/install.sh`; the 0.3 copy defaults to the
-exact final `jacquard-core-0.3.0` tag and installs into `~/.local`. Set
-`JACQUARD_INSTALL_VERSION=jacquard-core-0.3.0-rc1` explicitly while testing
+The public installer is `scripts/install.sh`; the 0.4 copy defaults to the
+exact final `jacquard-core-0.4.0` tag and installs into `~/.local`. Set
+`JACQUARD_INSTALL_VERSION=jacquard-core-0.4.0-rc1` explicitly while testing
 RC1 before final promotion.
 
 ## Recommended Branch Protection
@@ -455,7 +455,7 @@ For `release/**`:
 - require `CI / Native parity (gcc)`
 - require `Governance / Governance playground`
 - require `GM12B / GM12B exhaustive forwarding evidence`
-- require `Release Evidence / Reproduce 0.3 evidence`
+- require `Release Evidence / Reproduce 0.4 evidence`
 - restrict changes to correctness, reproducibility, documentation, and demos
 
 For `jacquard-core-*` tags:
@@ -543,5 +543,5 @@ git diff --exit-code
 Before asking for a release-candidate review:
 
 ```sh
-JACQUARD_RELEASE_REF=HEAD scripts/release/reproduce-0.3.sh
+JACQUARD_RELEASE_REF=HEAD scripts/release/reproduce-0.4.sh
 ```

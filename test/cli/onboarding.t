@@ -12,7 +12,7 @@ checkout.
   $ export JACQUARD_PRELUDE=$PWD/../../prelude
   $ export JACQUARD_RUNTIME=$PWD/../../runtime
   $ (cd /tmp && jacquard --version) > pipe.out || echo "exit=$?"; cut -d' ' -f1 < pipe.out
-  0.3.0
+  0.4.0
   $ mkdir demos && cp -RL ../../demos/applications ../../demos/lib demos/ && chmod -R u+w demos
   $ P=$PWD/demos/applications/rota-optimizer
 

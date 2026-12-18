@@ -10,7 +10,7 @@ on:
       base:
         description: "Candidate base commit that must be an ancestor"
         required: false
-        default: "f296ec1333072a1bdddb53f707eef836926cdb43"
+        default: "60b0c4151ea60373b831294ec22a6c89065d3473"
   push:
     branches:
       - "release/**"
@@ -63,7 +63,7 @@ jobs:
         id: candidate
         shell: bash
         env:
-          BASE_INPUT: ${{ github.event.inputs.base || 'f296ec1333072a1bdddb53f707eef836926cdb43' }}
+          BASE_INPUT: ${{ github.event.inputs.base || '60b0c4151ea60373b831294ec22a6c89065d3473' }}
         run: |
           commit=$(git rev-parse HEAD)
           base=$(git rev-parse --verify "$BASE_INPUT^{commit}")
@@ -137,26 +137,26 @@ jobs:
           JACQUARD_RELEASE_REF=HEAD \
           JACQUARD_RELEASE_BASE="$BASE" \
           JACQUARD_RELEASE_STAGES="$STAGE" \
-          scripts/release/reproduce-0.3.sh
+          scripts/release/reproduce-0.4.sh
 
       - name: Upload evidence transcripts
         if: always()
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: jacquard-release-0.3-evidence-${{ github.run_number }}-${{ matrix.stage }}
+          name: jacquard-release-0.4-evidence-${{ github.run_number }}-${{ matrix.stage }}
           if-no-files-found: error
           include-hidden-files: true
           path: |
-            docs/release/0.3/
+            docs/release/0.4/
             docs/release/unreleased/
-            .scratch/release/0.3/
+            .scratch/release/0.4/
 
   # The required check. It passes when a prior pass is reused or every stage
   # passed, and only a full pass uploads the marker a later tag push reuses. It
   # runs even in a cancelled run, so it fails there rather than being skipped:
   # a skipped job would satisfy a required check.
   reproduce:
-    name: Reproduce 0.3 evidence
+    name: Reproduce 0.4 evidence
     needs: [candidate, stage]
     if: ${{ always() }}
     runs-on: ubuntu-latest

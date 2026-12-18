@@ -15,14 +15,18 @@ can touch; the checker guarantees the signature is complete. The
 implementation is an OCaml checker and interpreter, a compiler that accepts
 public `.jac` or lower-level `.jqd` files and produces standalone native
 binaries by emitting C, the `jac` command-line tool, a standard library written
-in Jacquard itself, and a test framework called Warp. Version 0.3 works end to
+in Jacquard itself, and a test framework called Warp. Version 0.4 works end to
 end but is a research prototype, not a production language;
-`docs/release/0.3/LIMITS.md` is the honest boundary.
+`docs/release/0.4/LIMITS.md` is the honest boundary.
 
-Install the 0.3 release without OCaml or opam:
+Follow the [verification walkthrough](docs/skill/walkthrough.md) to explore a
+lost sensor reading, compare two versions and keep the failing path as a test.
+
+Install the 0.4 release without OCaml or opam. The Linux x86-64 binary
+requires glibc 2.38 or newer. On older systems use the source build below.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/FriendMachine/jacquard-lang/jacquard-core-0.3.0/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/FriendMachine/jacquard-lang/jacquard-core-0.4.0/scripts/install.sh | sh
 ~/.local/bin/jac run ~/.local/share/jacquard/demos/basics/m1-fact.jac
 ```
 
@@ -142,7 +146,7 @@ data can write and test programs from the core page.
 Operating rules are in `AGENTS.md`. What will save you time:
 
 - Behavior is pinned by evidence: cram transcripts under `test/cli/`, corpus
-  goldens, demo scripts, and `docs/release/0.3/CLAIMS.md`. If a pin fails,
+  goldens, demo scripts, and `docs/release/0.4/CLAIMS.md`. If a pin fails,
   treat it as information about your change, and never weaken a pin to make a
   diff pass.
 - The kernel is 27 forms (`docs/ast.md`); `.jac` is a projection onto those
@@ -203,7 +207,7 @@ The prototype is complete against its original core plan and has since added
 the public surface syntax, ringed standard library, Warp properties and cache,
 native compilation, packaged binaries, and product-scale case studies. The RC1
 semantic boundary remains historical; the current release is pinned by the
-test inventory in `docs/release/0.3/EVIDENCE.md`, native
+test inventory in `docs/release/0.4/EVIDENCE.md`, native
 sanitizer/leak/fuzz lanes, and fresh-clone evidence workflows. RC2 repaired
 binary-demo packaging; RC3 adds an explicit
 runtime/output license exception and packages the native runtime. The current
@@ -272,10 +276,10 @@ diff: `- sub + add`. See `sh demos/tooling/repair.sh` for the full transcript.
 
 ## Install A Release Binary
 
-Most users do not need OCaml or opam. Install the reviewed 0.3 binary with:
+Most users do not need OCaml or opam. Install the 0.4 binary with:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/FriendMachine/jacquard-lang/jacquard-core-0.3.0/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/FriendMachine/jacquard-lang/jacquard-core-0.4.0/scripts/install.sh | sh
 ```
 
 The installer detects your OS and CPU, downloads the matching archive and
@@ -311,7 +315,7 @@ it and assembles related files in isolated scratch space.
 To install under a different user-owned prefix:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/FriendMachine/jacquard-lang/jacquard-core-0.3.0/scripts/install.sh \
+curl -fsSL https://raw.githubusercontent.com/FriendMachine/jacquard-lang/jacquard-core-0.4.0/scripts/install.sh \
   | JACQUARD_INSTALL_PREFIX="$HOME/.jacquard" sh
 ```
 
@@ -578,22 +582,22 @@ the larger applications.
 
 ## Release Evidence
 
-The current release evidence pack lives in `docs/release/0.3/`. It and the
-published 0.2 pack are frozen at their tags (`scripts/release/check-frozen-releases.sh`),
+The current release evidence pack lives in `docs/release/0.4/`. The published
+0.2 and 0.3 packs stay frozen at their tags (`scripts/release/check-frozen-releases.sh`),
 and historical 0.1 evidence remains byte-preserved under `docs/release/0.1/`.
-Work merged since 0.3.0 and the next release's upgrade notes are recorded in
+Work merged since 0.4.0 and the next release's upgrade notes are recorded in
 `docs/release/unreleased/`; `scripts/release/inventory.sh` prints the live
 test inventory.
 
 To reproduce the release evidence from this checkout:
 
 ```bash
-JACQUARD_RELEASE_REF=HEAD JACQUARD_RELEASE_BASE=f296ec1333072a1bdddb53f707eef836926cdb43 scripts/release/reproduce-0.3.sh
+JACQUARD_RELEASE_REF=HEAD JACQUARD_RELEASE_BASE=60b0c4151ea60373b831294ec22a6c89065d3473 scripts/release/reproduce-0.4.sh
 ```
 
 The script installs dependencies, builds, runs the full test suite, checks
 formatting, runs public demos, runs gauntlet tests, records `jacquard --version`,
-and writes generated evidence under `.scratch/release/0.3/`. It also checks
+and writes generated evidence under `.scratch/release/0.4/`. It also checks
 the 0.2 and 0.3 release-diff manifests at their tags, that the released
 documents are unchanged, historical publications, parser-depth and
 GM.12B evidence, and native memory/differential/leak/fuzz lanes under both
@@ -601,14 +605,14 @@ Clang and GCC.
 
 Key release docs:
 
-- `docs/release/0.3/EVIDENCE.md`: artifact, inventory, evidence lineage, and gate
-- `docs/release/0.3/CLAIMS.md`: integrated claims with adjacent caveats
-- `docs/release/0.3/REPRO.md`: fresh-clone reproduction and promotion steps
-- `docs/release/0.3/FREEZE.md`: distribution and retained semantic identities
-- `docs/release/0.3/GAUNTLET.md`: adversarial classes present and omitted
-- `docs/release/0.3/LIMITS.md`: explicit non-goals and trusted boundaries
-- `docs/release/0.3/DECISION.md`: RC1 and same-commit final decision
-- `docs/release/0.3/RELEASE-NOTES.md`: public contents and install command
+- `docs/release/0.4/EVIDENCE.md`: artifact, inventory, evidence lineage, and gate
+- `docs/release/0.4/CLAIMS.md`: integrated claims with adjacent caveats
+- `docs/release/0.4/REPRO.md`: fresh-clone reproduction and promotion steps
+- `docs/release/0.4/FREEZE.md`: distribution and retained semantic identities
+- `docs/release/0.4/GAUNTLET.md`: adversarial classes present and omitted
+- `docs/release/0.4/LIMITS.md`: explicit non-goals and trusted boundaries
+- `docs/release/0.4/DECISION.md`: RC1 and same-commit final decision
+- `docs/release/0.4/RELEASE-NOTES.md`: public contents and install command
 - `docs/release/named-call-arguments/DECISION.md` and `EVIDENCE.md`: post-0.2
   direct named-call contract, hash-bound ABI, proving tests, and non-claims
 - `docs/release/structured-concurrency/EVIDENCE.md`: successor C0-C2 publication
@@ -668,7 +672,7 @@ Read these in order if you are new:
 2. `docs/tutorial.md`: runnable user-facing examples.
 3. `demos/README.md`: demo catalog and what each demo proves.
 4. `docs/ci-cd.md`: GitHub checks and release evidence process.
-5. `docs/release/0.3/EVIDENCE.md`: current release evidence overview.
+5. `docs/release/0.4/EVIDENCE.md`: current release evidence overview.
 
 Deeper design references:
 
@@ -710,7 +714,7 @@ opam exec -- dune exec test/gen_goldens.exe
 When touching release-facing demos, claims, CI, or semantics, also run:
 
 ```bash
-JACQUARD_RELEASE_REF=HEAD JACQUARD_RELEASE_BASE=f296ec1333072a1bdddb53f707eef836926cdb43 scripts/release/reproduce-0.3.sh
+JACQUARD_RELEASE_REF=HEAD JACQUARD_RELEASE_BASE=60b0c4151ea60373b831294ec22a6c89065d3473 scripts/release/reproduce-0.4.sh
 ```
 
 ## CI/CD
@@ -727,8 +731,8 @@ GitHub Actions separates independently retryable evidence:
 - `GM12B / GM12B exhaustive forwarding evidence`: the scoped 50,000-case
   forwarding proof, with a successful no-op result outside its dependency
   closure.
-- `Release Evidence / Reproduce 0.3 evidence`: release branches, `jacquard-core-*`
-  tags, and manual dispatch; runs `scripts/release/reproduce-0.3.sh` in four
+- `Release Evidence / Reproduce 0.4 evidence`: release branches, `jacquard-core-*`
+  tags, and manual dispatch; runs `scripts/release/reproduce-0.4.sh` in four
   parallel stages (core, GM.12B, native clang, native gcc) and uploads their
   transcripts; a tag may reuse an earlier pass of the same commit.
 - `Release Binaries`: `jacquard-core-*` tags and manual dispatch; builds
@@ -774,7 +778,7 @@ asynchronous host I/O at this evidence base. A VM/JIT, continuous
 distributions, gradients,
 typed staging, language package management, self-hosting, and formal soundness
 proofs also do not ship. World grants remain coarse. See
-`docs/release/0.3/LIMITS.md` for the current integrated boundary,
+`docs/release/0.4/LIMITS.md` for the current integrated boundary,
 `docs/release/0.1/LIMITS.md` for the historical Core 0.1 boundary, and
 `docs/release/structured-concurrency/LIMITS.md` for the successor C0-C3 boundary.
 `docs/host-boundary.md` freezes the ownership and trust model, and
@@ -786,7 +790,7 @@ adapters pin, with its evidence and limits in `docs/release/host-boundary/`;
 no stable ABI, adapter, or HTTP server ships in this repository. Host
 integrations live in the separate
 [jacquard-host](https://github.com/FriendMachine/jacquard-host) repository. It
-contains independent Python, TypeScript, and Go adapters and SDKs. They share
+contains independent Python, TypeScript, Go, Rust, Java and .NET adapters and SDKs. They share
 one pinned Core release (currently `jacquard-core-0.3.0`) and each replays the
 full conformance kit against it.
 The deterministic Workspace v0 governance boundary is separately advertised
@@ -806,5 +810,5 @@ production security system; its exact claim and trusted-host limits are in
   run through Dune from the repo root.
 - Formatting changed files: run `opam exec -- dune fmt`, inspect the diff, and
   commit the formatting changes if they are intended.
-- Release reproduction writes generated evidence under `.scratch/release/0.3/`
+- Release reproduction writes generated evidence under `.scratch/release/0.4/`
   by default. Set `JACQUARD_RELEASE_OUT` to use another disposable output path.

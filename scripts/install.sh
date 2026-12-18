@@ -2,7 +2,7 @@
 set -eu
 
 REPO=${JACQUARD_INSTALL_REPO:-FriendMachine/jacquard-lang}
-VERSION=${JACQUARD_INSTALL_VERSION:-jacquard-core-0.3.0}
+VERSION=${JACQUARD_INSTALL_VERSION:-jacquard-core-0.4.0}
 PREFIX=${JACQUARD_INSTALL_PREFIX:-$HOME/.local}
 
 # The installer also runs without a checkout, so its fallback is the user's
@@ -71,6 +71,12 @@ tar -xzf "$tmp/$ASSET" -C "$tmp"
 root=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d -name 'jacquard-*' | head -1)
 if [ -z "$root" ]; then
   echo "archive did not contain a jacquard package root" >&2
+  exit 1
+fi
+
+# Check the extracted program before replacing a working installation.
+if ! "$root/bin/jacquard" --version >/dev/null; then
+  echo "The release cannot run on this host. Linux x86-64 packages require glibc 2.38 or newer. See the source build instructions in README.md." >&2
   exit 1
 fi
 

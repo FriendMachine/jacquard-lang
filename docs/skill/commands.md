@@ -44,7 +44,7 @@ jac interface emit LIB.jac
 jac interface verify LIB.jqi STORE
 jac interface diff OLD.jqi NEW.jqi
 
-# Since 0.3.0: compare two checked versions of an entry point over declared
+# Compare two checked versions of an entry point over declared
 # cases and report where behavior differs (docs/behavior-review.md).
 jac review run --old OLD.jac --new NEW.jac --cases CASES.jac --entry NAME --domain NAME
 

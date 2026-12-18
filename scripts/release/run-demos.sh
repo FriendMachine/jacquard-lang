@@ -1,6 +1,6 @@
 #!/bin/sh
 # The demos a release reproduces, in one list shared by Release Evidence
-# (scripts/release/reproduce-0.3.sh) and the CI development gate, so a demo
+# (scripts/release/reproduce-0.4.sh) and the CI development gate, so a demo
 # that breaks fails a pull request instead of the multi-hour release run.
 #
 # usage: run-demos.sh --list   print "<name> <script>" for each demo, one per line

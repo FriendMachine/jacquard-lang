@@ -1,3 +1,3 @@
 (** Package version, single source of truth for [jacquard --version]. *)
 
-let version = "0.3.0"
+let version = "0.4.0"

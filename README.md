@@ -611,7 +611,7 @@ Key release docs:
 - `docs/release/0.4/FREEZE.md`: distribution and retained semantic identities
 - `docs/release/0.4/GAUNTLET.md`: adversarial classes present and omitted
 - `docs/release/0.4/LIMITS.md`: explicit non-goals and trusted boundaries
-- `docs/release/0.4/DECISION.md`: RC2 and same-commit final decision
+- `docs/release/0.4/DECISION.md`: RC3 and same-commit final decision
 - `docs/release/0.4/RELEASE-NOTES.md`: public contents and install command
 - `docs/release/named-call-arguments/DECISION.md` and `EVIDENCE.md`: post-0.2
   direct named-call contract, hash-bound ABI, proving tests, and non-claims

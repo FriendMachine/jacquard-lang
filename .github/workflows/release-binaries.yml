@@ -30,7 +30,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # The Linux archive supports glibc 2.38. Newer runners can link
+          # OCaml's Unix library against newer termios symbols.
+          - os: ubuntu-24.04
             target: linux-x86_64
           - os: macos-15-intel
             target: macos-x86_64
@@ -72,6 +74,7 @@ jobs:
         uses: ocaml/setup-ocaml@v3.6.1
         with:
           ocaml-compiler: ${{ env.OCAML_COMPILER }}
+          cache-prefix: v3-release-${{ matrix.os }}
 
       - name: Install dependencies
         run: opam install --deps-only . -y
@@ -88,6 +91,17 @@ jobs:
           mkdir -p "$smoke"
           tar -xzf "dist/jacquard-${{ matrix.target }}.tar.gz" -C "$smoke"
           root=$(find "$smoke" -mindepth 1 -maxdepth 1 -type d -name 'jacquard-*' | head -1)
+          if [ "${{ matrix.target }}" = linux-x86_64 ]; then
+            # Inspect the shipped ELF. A successful run on the builder
+            # cannot tell us whether it still works on an older host.
+            highest=$(readelf --version-info --wide "$root/libexec/jacquard/jacquard" |
+              grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n 1)
+            echo "Highest glibc requirement: $highest"
+            if [ -z "$highest" ] || [ "$(printf '%s\n' "$highest" GLIBC_2.38 | sort -V | tail -n 1)" != GLIBC_2.38 ]; then
+              echo "Linux archive must run with glibc 2.38" >&2
+              exit 1
+            fi
+          fi
           "$root/bin/jacquard" --version
           "$root/bin/jac" --version
           test "$("$root/bin/jac" run "$root/share/jacquard/demos/basics/m1-fact.jac")" = "120"

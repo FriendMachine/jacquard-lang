@@ -406,6 +406,11 @@ Each archive contains:
 - `share/jacquard/runtime`: C runtime sources used by `jac build`
 - `LICENSE`, `NOTICE`, `RUNTIME-EXCEPTION.md`, `TRADEMARKS.md`, and package notes
 
+The Linux package builds on Ubuntu 24.04. Before upload, the workflow
+inspects the executable in the archive and rejects glibc requirements newer
+than 2.38. Recheck the extracted binary with `readelf --version-info` before
+promoting a candidate.
+
 Packaging verifies each archive checksum and runs the bundled factorial demo
 through both the long command and the `jac` alias. It then removes Dune from
 the effective tool path, runs the installed release-risk, agent-dream, and
@@ -426,8 +431,8 @@ scripts/release/package-binary.sh
 
 The public installer is `scripts/install.sh`; the 0.4 copy defaults to the
 exact final `jacquard-core-0.4.0` tag and installs into `~/.local`. Set
-`JACQUARD_INSTALL_VERSION=jacquard-core-0.4.0-rc2` explicitly while testing
-RC2 before final promotion.
+`JACQUARD_INSTALL_VERSION=jacquard-core-0.4.0-rc3` explicitly while testing
+RC3 before final promotion.
 
 ## Recommended Branch Protection
 

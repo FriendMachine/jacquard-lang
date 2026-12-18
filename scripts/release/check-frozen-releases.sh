@@ -25,7 +25,8 @@ commit=$(git rev-parse --verify "$2^{commit}" 2>/dev/null) || {
 status=0
 for entry in \
   jacquard-core-0.2.0:aceca65e364db6dcf91cbdd54586c136646dfa37:docs/release/0.2 \
-  jacquard-core-0.3.0:daf87fb4837cc69339116746818f64821dc4cb8e:docs/release/0.3; do
+  jacquard-core-0.3.0:daf87fb4837cc69339116746818f64821dc4cb8e:docs/release/0.3 \
+  jacquard-core-0.4.0:cc754690be8820869bc491d5c47bc159e1b05445:docs/release/0.4; do
   tag=${entry%%:*}
   rest=${entry#*:}
   pinned=${rest%%:*}

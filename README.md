@@ -582,9 +582,10 @@ the larger applications.
 
 ## Release Evidence
 
-The current release evidence pack lives in `docs/release/0.4/`. The published
-0.2 and 0.3 packs stay frozen at their tags (`scripts/release/check-frozen-releases.sh`),
-and historical 0.1 evidence remains byte-preserved under `docs/release/0.1/`.
+The current evidence pack lives in `docs/release/0.4/`.
+`scripts/release/check-frozen-releases.sh` compares the 0.2, 0.3 and 0.4
+documents with their published tags. The original 0.1 evidence remains
+under `docs/release/0.1/`.
 Work merged since 0.4.0 and the next release's upgrade notes are recorded in
 `docs/release/unreleased/`; `scripts/release/inventory.sh` prints the live
 test inventory.
@@ -597,11 +598,11 @@ JACQUARD_RELEASE_REF=HEAD JACQUARD_RELEASE_BASE=60b0c4151ea60373b831294ec22a6c89
 
 The script installs dependencies, builds, runs the full test suite, checks
 formatting, runs public demos, runs gauntlet tests, records `jacquard --version`,
-and writes generated evidence under `.scratch/release/0.4/`. It also checks
-the 0.2 and 0.3 release-diff manifests at their tags, that the released
-documents are unchanged, historical publications, parser-depth and
-GM.12B evidence, and native memory/differential/leak/fuzz lanes under both
-Clang and GCC.
+and writes generated evidence under `.scratch/release/0.4/`. It verifies the
+0.2, 0.3 and 0.4 manifests at their tags, checks for changes to released
+documents and verifies historical publications. It also runs the parser
+depth and GM.12B checks and the native memory, differential, leak and fuzz
+tests under both Clang and GCC.
 
 Key release docs:
 

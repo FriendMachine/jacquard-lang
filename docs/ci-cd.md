@@ -345,13 +345,14 @@ stale head. A cancelled run leaves no marker, so if that head is tagged anyway
 its tag reproduces in full, unless another successful release push run of the
 same commit left one. Tag and dispatch runs are never cancelled.
 
-The script verifies the 0.3 and 0.2 manifests at their tags, the 0.4 manifest against the release base, that the
-published 0.2 and 0.3 documents are unchanged since those tags
-(`scripts/release/check-frozen-releases.sh`, which the development gate also
-runs), and every historical publication before running the build, test,
-parser-depth, GM.12B, dual-compiler native, packaging, demo, and gauntlet
-evidence. The historical 0.1 script and documentation remain retained for
-reproducing the older candidate, but are not the current release workflow.
+The script verifies the 0.2, 0.3 and 0.4 manifests at their tags.
+Both this script and the development gate run
+`scripts/release/check-frozen-releases.sh` to check that the published
+documents still match those tags. The script also checks every historical
+publication before running the build, test, parser-depth, GM.12B,
+dual-compiler native, packaging, demo and gauntlet evidence.
+The 0.1 script and documentation remain available to reproduce that older
+candidate.
 
 ## Release Procedure
 
@@ -373,7 +374,7 @@ each step off for the next release:
    is never reused, so a tag on a commit that only a dispatch reproduced
    reproduces again.
 6. Freeze the published release documents and their test inventory at the
-   tag, as `docs/release/0.2/` and `docs/release/0.3/` are: move
+   tag, following the example of `docs/release/0.4/`. Move
    `docs/release/unreleased/` into the release's directory, gathering the
    entry files under `slices/` into its slice log in date order; record the
    inventory `scripts/release/inventory.sh` prints and pin it in

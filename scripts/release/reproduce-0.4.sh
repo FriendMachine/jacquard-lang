@@ -58,15 +58,15 @@ capture historical-manifests scripts/release/check-historical-manifests.sh \
   --commit HEAD --require-history
 capture historical-manifest-adversarial scripts/release/test-historical-manifests.sh \
   --commit HEAD
-# 0.2's manifest covers its own release diff, so it is verified at its tag.
+# Each published manifest covers its own release diff. Check it at the
+# pinned tag, then compare the current checkout's documents with that tag.
 capture release-0.2-manifest env -u GITHUB_SHA -u JACQUARD_RELEASE_BASE scripts/release/check-0.2-manifest.sh \
   --commit jacquard-core-0.2.0
 capture release-0.2-unchanged git diff --exit-code jacquard-core-0.2.0 HEAD -- docs/release/0.2
-# 0.3 is published too: its manifest is verified at its tag, and its documents
-# stay frozen there (work after it is recorded in docs/release/unreleased/).
 capture release-0.3-manifest env -u GITHUB_SHA -u JACQUARD_RELEASE_BASE scripts/release/check-0.3-manifest.sh \
   --commit jacquard-core-0.3.0
-capture release-0.4-manifest scripts/release/check-0.4-manifest.sh --commit HEAD
+capture release-0.4-manifest env -u GITHUB_SHA -u JACQUARD_RELEASE_BASE scripts/release/check-0.4-manifest.sh \
+  --commit jacquard-core-0.4.0
 capture frozen-releases scripts/release/check-frozen-releases.sh --commit HEAD
 
 capture deps opam install --deps-only . --with-test --with-dev-setup --with-doc -y

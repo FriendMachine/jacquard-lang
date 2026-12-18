@@ -121,7 +121,7 @@ Read these together when judging the integrated 0.4 distribution:
 - `release/0.4/FREEZE.md`: distribution version and retained semantic
   identities.
 - `release/0.4/GAUNTLET.md`: hostile evidence classes and deliberate omissions.
-- `release/0.4/DECISION.md`: conditional RC1 and final decision.
+- `release/0.4/DECISION.md`: RC history and final promotion criteria.
 - `release/0.4/RELEASE-NOTES.md`: public contents and binary install.
 - `release/0.4/MANIFEST.sha256`: complete hashed change inventory from the
   frozen 0.4 lineage base, excluding only the manifest itself.
@@ -129,7 +129,7 @@ Read these together when judging the integrated 0.4 distribution:
   between 0.3.0 and 0.4.0.
 - `release/unreleased/`: upgrade notes and per-change evidence for work
   integrated after 0.4.0 (the live inventory is printed by
-  `scripts/release/inventory.sh`). The 0.2 and 0.3 documents are frozen at
+  `scripts/release/inventory.sh`). The 0.2, 0.3 and 0.4 documents are frozen at
   their tags.
 
 The detailed successor packs indexed below remain the authority for each

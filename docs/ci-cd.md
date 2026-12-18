@@ -426,8 +426,8 @@ scripts/release/package-binary.sh
 
 The public installer is `scripts/install.sh`; the 0.4 copy defaults to the
 exact final `jacquard-core-0.4.0` tag and installs into `~/.local`. Set
-`JACQUARD_INSTALL_VERSION=jacquard-core-0.4.0-rc1` explicitly while testing
-RC1 before final promotion.
+`JACQUARD_INSTALL_VERSION=jacquard-core-0.4.0-rc2` explicitly while testing
+RC2 before final promotion.
 
 ## Recommended Branch Protection
 

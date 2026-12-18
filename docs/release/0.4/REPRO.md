@@ -15,5 +15,5 @@ stage runs the tests, documentation, parser depth, packaging and demos.
 See [the release procedure](../../ci-cd.md#release-procedure) before tagging.
 Only a successful release branch push run at this commit and base can be
 reused. Use the installer from the tag, explicitly setting
-`JACQUARD_INSTALL_VERSION=jacquard-core-0.4.0-rc1` for RC1, and run the
+`JACQUARD_INSTALL_VERSION=jacquard-core-0.4.0-rc2` for RC2, and run the
 walkthrough and site examples against the installed package.

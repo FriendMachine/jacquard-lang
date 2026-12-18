@@ -47,7 +47,28 @@ jobs:
       - name: Prepare temporary storage
         run: mkdir -p "$TMPDIR"
 
+      # setup-ocaml installs darcs and Mercurial via Homebrew. On Intel
+      # macOS those source builds conflict with the runner's Python.
+      - name: Set up OCaml on Intel macOS
+        if: matrix.target == 'macos-x86_64'
+        shell: bash
+        run: |
+          test "$(uname -m)" = x86_64
+          tools="$RUNNER_TEMP/opam-bin"
+          mkdir -p "$tools"
+          cd "$tools"
+          curl -fLsS --retry 3 -o opam \
+            https://github.com/ocaml/opam/releases/download/2.5.2/opam-2.5.2-x86_64-macos
+          echo '9c3fbee04f64f5caf6875697c84bf87092f71e1170b08b2a7bed744ed02e7b2f  opam' | shasum -a 256 -c -
+          chmod +x opam
+          export PATH="$tools:$PATH"
+          echo "$tools" >> "$GITHUB_PATH"
+          opam init --bare --no-setup -y
+          opam switch create "$OCAML_COMPILER" "ocaml-base-compiler.$OCAML_COMPILER" -y
+          test "$(opam exec -- ocamlc -version)" = "$OCAML_COMPILER"
+
       - name: Set up OCaml
+        if: matrix.target != 'macos-x86_64'
         uses: ocaml/setup-ocaml@v3.6.1
         with:
           ocaml-compiler: ${{ env.OCAML_COMPILER }}

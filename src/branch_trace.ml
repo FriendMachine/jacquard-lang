@@ -103,7 +103,8 @@ let finish (state : Eval.boundary_state) choices_rev ~result leaf =
     unidentified = state.bdoubled;
   }
 
-let explore ?(limits = default_limits) ?(chooser = enumerate) ?emit ?hidden ctx ~world ~body =
+let explore ?(limits = default_limits) ?(chooser = enumerate) ?emit ?hidden
+    ?(on_branch = fun () -> ()) ctx ~world ~body =
   match branch_operation ctx with
   | None ->
       Error
@@ -168,6 +169,7 @@ let explore ?(limits = default_limits) ?(chooser = enumerate) ?emit ?hidden ctx 
             leaf ~result state choices_rev returned
         | Ok (Eval.VCOp { op; args = [ Value.VText site; outcomes ]; kont; _ })
           when Hash.equal op branch -> (
+            on_branch ();
             match list_values outcomes with
             | None ->
                 leaf (Eval.boundary_state ctx) choices_rev

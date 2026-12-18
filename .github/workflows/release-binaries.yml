@@ -30,7 +30,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # The Linux archive supports glibc 2.38. Newer runners can link
+          # OCaml's Unix library against newer termios symbols.
+          - os: ubuntu-24.04
             target: linux-x86_64
           - os: macos-15-intel
             target: macos-x86_64
@@ -47,10 +49,32 @@ jobs:
       - name: Prepare temporary storage
         run: mkdir -p "$TMPDIR"
 
+      # setup-ocaml installs darcs and Mercurial via Homebrew. On Intel
+      # macOS those source builds conflict with the runner's Python.
+      - name: Set up OCaml on Intel macOS
+        if: matrix.target == 'macos-x86_64'
+        shell: bash
+        run: |
+          test "$(uname -m)" = x86_64
+          tools="$RUNNER_TEMP/opam-bin"
+          mkdir -p "$tools"
+          cd "$tools"
+          curl -fLsS --retry 3 -o opam \
+            https://github.com/ocaml/opam/releases/download/2.5.2/opam-2.5.2-x86_64-macos
+          echo '9c3fbee04f64f5caf6875697c84bf87092f71e1170b08b2a7bed744ed02e7b2f  opam' | shasum -a 256 -c -
+          chmod +x opam
+          export PATH="$tools:$PATH"
+          echo "$tools" >> "$GITHUB_PATH"
+          opam init --bare --no-setup -y
+          opam switch create "$OCAML_COMPILER" "ocaml-base-compiler.$OCAML_COMPILER" -y
+          test "$(opam exec -- ocamlc -version)" = "$OCAML_COMPILER"
+
       - name: Set up OCaml
+        if: matrix.target != 'macos-x86_64'
         uses: ocaml/setup-ocaml@v3.6.1
         with:
           ocaml-compiler: ${{ env.OCAML_COMPILER }}
+          cache-prefix: v3-release-${{ matrix.os }}
 
       - name: Install dependencies
         run: opam install --deps-only . -y
@@ -67,6 +91,17 @@ jobs:
           mkdir -p "$smoke"
           tar -xzf "dist/jacquard-${{ matrix.target }}.tar.gz" -C "$smoke"
           root=$(find "$smoke" -mindepth 1 -maxdepth 1 -type d -name 'jacquard-*' | head -1)
+          if [ "${{ matrix.target }}" = linux-x86_64 ]; then
+            # Inspect the shipped ELF. A successful run on the builder
+            # cannot tell us whether it still works on an older host.
+            highest=$(readelf --version-info --wide "$root/libexec/jacquard/jacquard" |
+              grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n 1)
+            echo "Highest glibc requirement: $highest"
+            if [ -z "$highest" ] || [ "$(printf '%s\n' "$highest" GLIBC_2.38 | sort -V | tail -n 1)" != GLIBC_2.38 ]; then
+              echo "Linux archive must run with glibc 2.38" >&2
+              exit 1
+            fi
+          fi
           "$root/bin/jacquard" --version
           "$root/bin/jac" --version
           test "$("$root/bin/jac" run "$root/share/jacquard/demos/basics/m1-fact.jac")" = "120"
@@ -120,6 +155,6 @@ jobs:
             gh release create "$TAG" dist/* \
               --verify-tag \
               --title "$TAG" \
-              --notes-file docs/release/0.3/RELEASE-NOTES.md \
+              --notes-file docs/release/0.4/RELEASE-NOTES.md \
               $prerelease
           fi

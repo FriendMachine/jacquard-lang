@@ -1841,6 +1841,16 @@ let run_suite ?(strict = false) ?report ?fuel ?alloc ?(ceilings = (None, None, N
                   (if totals.Warp.skipped + totals.Warp.refused = 0 then
                      "UNFINISHED no test was discovered"
                    else "UNFINISHED no test ran: every test was skipped or refused");
+              (* a strict run that verified part of the suite is not a verified suite: by the same
+                 rule as above, a skipped or refused test did not run *)
+              let did_not_run = totals.Warp.skipped + totals.Warp.refused in
+              let partial = strict && (not nothing_ran) && did_not_run > 0 in
+              if partial then
+                Printf.printf
+                  "UNFINISHED partial run: %d test%s did not run (%d refused, %d skipped)\n"
+                  did_not_run
+                  (if did_not_run = 1 then "" else "s")
+                  totals.Warp.refused totals.Warp.skipped;
               if cache_dir <> None then
                 Printf.printf "cache: %d hit, %d ran\n" totals.Warp.hits totals.Warp.ran;
               (if coverage then
@@ -1858,7 +1868,9 @@ let run_suite ?(strict = false) ?report ?fuel ?alloc ?(ceilings = (None, None, N
                   capped
                   (if capped = 1 then "" else "s");
               let code =
-                if totals.Warp.failed > 0 || capped > 0 || totals.Warp.unfinished > 0 || nothing_ran
+                if
+                  totals.Warp.failed > 0 || capped > 0 || totals.Warp.unfinished > 0 || nothing_ran
+                  || partial
                 then exit_diags
                 else if totals.Warp.incomplete > 0 then exit_runtime
                 else ok
@@ -3408,8 +3420,10 @@ let strict_arg =
         ~doc:
           "Credit only finished tests (TEST.9): a test that still reaches a scaffold marker \
            (scaffold.todo-outcomes, scaffold.todo-property, scaffold.todo-argument), makes no \
-           checks, or explores without completing an execution is reported UNFINISHED, and so is a \
-           run that discovers no test. Any of these exits 1.")
+           checks, explores without completing an execution, or relies on an exploration that an \
+           effect escaped before it finished is reported UNFINISHED, and so is a run that \
+           discovers no test, a run in which no test ran, and a partial run in which some test was \
+           skipped or refused. Any of these exits 1.")
 
 let report_arg =
   Arg.(
@@ -3417,11 +3431,12 @@ let report_arg =
     & opt (some string) None
     & info [ "report" ] ~docv:"FILE"
         ~doc:
-          "Also write the run as JSON to FILE (TEST.6; format jacquard-test-report, version 1): \
-           one entry per reported verdict with its checks, exploration count, cache provenance and \
-           unfinished-scaffold state, then the totals and the exit status. What the run prints and \
-           its exit status do not change. FILE is removed first and is written only when the suite \
-           ran to its summary.")
+          "Also write the run as JSON to FILE (TEST.6; format jacquard-test-report, version 2): \
+           one entry per reported verdict with its checks, its explorations (each with its limit, \
+           completed, pruned and abandoned paths, and the path of a failing check), cache \
+           provenance and unfinished-scaffold state, then the totals, whether the run was partial, \
+           and the exit status. What the run prints and its exit status do not change. FILE is \
+           removed first and is written only when the suite ran to its summary.")
 
 let scaffold_arg =
   Arg.(

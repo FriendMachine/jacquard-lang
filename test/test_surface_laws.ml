@@ -779,6 +779,10 @@ let release_inventory_errors () =
       [ ("Test count:", 868); ("Cram count:", 58) ]
   @ inventory_claim_errors ~path:"docs/release/0.3/EVIDENCE.md"
       [ ("- Alcotest/QCheck cases:", 1194); ("- Cram transcript files:", 78) ]
+  @ inventory_claim_errors ~path:"docs/release/0.4/EVIDENCE.md"
+      [ ("- Alcotest/QCheck cases:", 1335); ("- Cram transcript files:", 111) ]
+  @ inventory_claim_errors ~path:"docs/release/0.4/DECISION.md"
+      [ ("Test count:", 1335); ("Cram count:", 111) ]
   @ inventory_claim_errors ~path:"docs/release/0.3/DECISION.md"
       [ ("Test count:", 1194); ("Cram count:", 78) ]
   @

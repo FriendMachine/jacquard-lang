@@ -205,6 +205,26 @@ type mutable_snapshot = {
 type native_snapshot_entry = { snapshot : mutable_snapshot; mutable last_used : int }
 type native_snapshot_lru = { entries : native_snapshot_entry option array; mutable clock : int }
 
+(** how one exploration ended, as the test runner judges it *)
+type exploration_status = Exploring | Explored_complete | Explored_capped | Explored_abandoned
+
+type exploration = {
+  xid : int;
+  xlimit : int option;
+  mutable xcompleted : int;
+  mutable xpruned : int option;  (** [None]: the driver does not count pruned paths *)
+  mutable xstatus : exploration_status;
+  mutable xat : Value.t option;
+      (** the choice path of the execution running now, newest choice first, as the prelude's
+          combinator threads it; rendered only when needed *)
+  mutable xfailing : Value.t option;
+      (** [xat] when the first failed check ran while this exploration was open *)
+  mutable xresumed_outside : bool;
+      (** An enclosing driver or a reused handler continuation resumed this exploration. *)
+}
+(** one exploration's evidence: what it was allowed, what it completed and pruned, and how it ended
+*)
+
 type ctx = {
   store : Store.t;
   task_run : Task_handle.run;
@@ -286,10 +306,32 @@ type ctx = {
   mutable machine_built_result : Value.t option;
       (** TRACE.2: a result a reviewed internal builtin is about to return that it built only from
           fresh data and values this evaluator produced; see {!returning_machine_built}. *)
-  mutable explored : (int * bool) option;
-      (** WARP.1/TEST.4: executions the prelude's [explore.*] combinators reported in this scope and
-          whether every one completed; [None] when nothing explored. The test runner reads it per
-          test case ({!with_fresh_exploration}). *)
+  mutable explored : exploration list option;
+      (** WARP.1/TEST.4: the explorations begun in this scope, newest first; [None] when no scope is
+          open (an ordinary run), so nothing is kept. The test runner opens one per test case
+          ({!with_fresh_exploration}). *)
+  open_explorations : (int, exploration) Hashtbl.t;
+      (** explorations begun and not yet judged, by id; an exploration leaves when its scope closes,
+          or when it finishes outside any scope *)
+  mutable next_exploration : int;
+  mutable exploring : exploration list;
+      (** explorations begun, not finished and not yet seen resumed from outside, newest (highest
+          id) first *)
+  mutable pending_driver : int option;
+  drivers : (int, Value.handler) Hashtbl.t;
+      (** The prelude installs its branch handler immediately after opening an exploration. Track
+          the handler by physical identity only until that exploration ends. *)
+  first_resumes : exploration list Physical_cache.t;
+      (** A continuation may finish an exploration once, then escape on a second call. Weak keys
+          avoid retaining continuations or their environments. *)
+  mutable resumed_explorations : int;
+  resumed_values : (Hash.t, unit) Hashtbl.t;
+  mutable abandoned_explorations : int;
+      (** explorations of this whole run that were begun and never finished (an effect such as
+          [abort] escaped them), plus one for each read of a top-level value whose computation saw
+          one *)
+  abandoned_values : (Hash.t, unit) Hashtbl.t;
+      (** top-level values whose computation saw an exploration abandoned, as [empty_values] *)
   mutable coverage : (Hash.t, unit) Hashtbl.t;
       (** semantic coverage (W6.8): every store TERM loaded through {!eval_ref} this run — populated
           on the memo-hit path too, so a second test exercising a term still counts it. The test
@@ -389,6 +431,16 @@ let make_ctx store =
     boundary = None;
     machine_built_result = None;
     explored = None;
+    open_explorations = Hashtbl.create 8;
+    next_exploration = 0;
+    exploring = [];
+    pending_driver = None;
+    drivers = Hashtbl.create 8;
+    first_resumes = Physical_cache.create 8;
+    resumed_explorations = 0;
+    resumed_values = Hashtbl.create 8;
+    abandoned_explorations = 0;
+    abandoned_values = Hashtbl.create 8;
     capped_explorations = 0;
     coverage = Hashtbl.create 64;
     recovery_immutable_clean = Physical_cache.create 128;
@@ -833,16 +885,157 @@ let with_fresh_coverage ctx f =
   in
   (result, Hashtbl.fold (fun hash () hashes -> hash :: hashes) mine [])
 
-(** [note_exploration ctx ~executions ~complete] adds one exploration's report to the current scope:
-    executions sum, and the scope is complete only while every report is. *)
-let note_exploration ctx ~executions ~complete =
+(** [begin_exploration ctx ~limit] opens one exploration and returns its id. It is kept in the
+    current scope, if one is open, until the scope closes. *)
+let begin_exploration ?(driver = false) ctx ~limit =
+  let id = ctx.next_exploration in
+  ctx.next_exploration <- id + 1;
+  let x =
+    {
+      xid = id;
+      xlimit = limit;
+      xcompleted = 0;
+      xpruned = Some 0;
+      xstatus = Exploring;
+      xat = None;
+      xfailing = None;
+      xresumed_outside = false;
+    }
+  in
+  if driver then ctx.pending_driver <- Some id;
+  Hashtbl.replace ctx.open_explorations id x;
+  ctx.exploring <- x :: ctx.exploring;
+  (match ctx.explored with Some xs -> ctx.explored <- Some (x :: xs) | None -> ());
+  id
+
+let exploration ctx id = Hashtbl.find_opt ctx.open_explorations id
+
+(* The last frame of a language resumption is the handler answering the call.
+   Only a handler strictly inside it is crossed. Root drivers have no last handler.
+   A nested handler that resumes locally therefore cannot taint an outer exploration. *)
+let iter_crossed_drivers ctx ~root frames f =
+  if Hashtbl.length ctx.drivers > 0 then
+    let rec walk = function
+      | [] -> ()
+      | [ _ ] when not root -> ()
+      | FHandle h :: rest ->
+          Hashtbl.iter
+            (fun id handler -> if handler == h then Option.iter f (exploration ctx id))
+            ctx.drivers;
+          walk rest
+      | _ :: rest -> walk rest
+    in
+    walk frames
+
+let note_multi_resume ctx fn frames =
+  if Option.is_some ctx.explored && Hashtbl.length ctx.open_explorations > 0 then
+    match Physical_cache.find_opt ctx.first_resumes fn with
+    | None ->
+        let crossed = ref [] in
+        iter_crossed_drivers ctx ~root:false frames (fun x -> crossed := x :: !crossed);
+        if !crossed <> [] then Physical_cache.replace ctx.first_resumes fn !crossed
+    | Some xs ->
+        List.iter
+          (fun x ->
+            if not x.xresumed_outside then begin
+              x.xresumed_outside <- true;
+              if x.xstatus = Explored_complete || x.xstatus = Explored_capped then
+                ctx.resumed_explorations <- ctx.resumed_explorations + 1
+            end)
+          xs
+
+let resumed_explorations ctx = ctx.resumed_explorations
+
+let exploration_resumes ctx id =
+  (* an exploration begun after [id] and still exploring is inside the continuation [id] takes
+     over now (or was abandoned before): either way it cannot be shown to finish once per
+     resumption. Each is marked once and dropped from the list, so the walk stays linear. *)
+  let rec mark = function
+    | x :: rest when x.xid > id ->
+        x.xresumed_outside <- true;
+        mark rest
+    | rest -> rest
+  in
+  ctx.exploring <- mark ctx.exploring
+
+let exploration_at ctx id path =
+  exploration_resumes ctx id;
+  match exploration ctx id with Some x -> x.xat <- Some path | None -> ()
+
+(** [exploration_completed ctx id] counts one completed execution. *)
+let exploration_completed ctx id =
+  match exploration ctx id with Some x -> x.xcompleted <- x.xcompleted + 1 | None -> ()
+
+(** [exploration_pruned ctx id] counts one path ended by an empty outcome list. *)
+let exploration_pruned ctx id =
+  match exploration ctx id with
+  | Some x -> x.xpruned <- Some (1 + Option.value x.xpruned ~default:0)
+  | None -> ()
+
+let finish ctx x ~executions ~complete =
   if not complete then ctx.capped_explorations <- ctx.capped_explorations + 1;
   if complete && executions = 0 then ctx.empty_explorations <- ctx.empty_explorations + 1;
-  ctx.explored <-
-    Some
-      (match ctx.explored with
-      | None -> (executions, complete)
-      | Some (n, all_complete) -> (n + executions, all_complete && complete))
+  (* a second finish of one exploration is a multi-shot handler outside it resuming it again; the
+     first answer stands *)
+  if x.xstatus = Exploring then begin
+    Hashtbl.remove ctx.drivers x.xid;
+    if x.xresumed_outside then ctx.resumed_explorations <- ctx.resumed_explorations + 1;
+    x.xstatus <- (if complete then Explored_complete else Explored_capped);
+    ctx.exploring <- List.filter (fun y -> y != x) ctx.exploring
+  end;
+  if ctx.explored = None then Hashtbl.remove ctx.open_explorations x.xid
+
+(** [finish_exploration ctx id ~executions ~complete] ends the exploration [id]: it explored every
+    outcome, or stopped at its limit. *)
+let finish_exploration ctx id ~executions ~complete =
+  match exploration ctx id with
+  | Some x -> finish ctx x ~executions ~complete
+  | None ->
+      if not complete then ctx.capped_explorations <- ctx.capped_explorations + 1;
+      if complete && executions = 0 then ctx.empty_explorations <- ctx.empty_explorations + 1
+
+(** [finish_counted_exploration ctx id ~executions ~complete] ends [id], begun by a native driver
+    (explore.traced) that counts its executions itself and no pruned paths. *)
+let finish_counted_exploration ctx id ~executions ~complete =
+  match exploration ctx id with
+  | Some x ->
+      x.xcompleted <- executions;
+      x.xpruned <- None;
+      finish ctx x ~executions ~complete
+  | None -> finish_exploration ctx id ~executions ~complete
+
+(** [exploration_check_failed ctx] records, for every exploration open now that has none yet, the
+    path of the execution in which a check just failed. Only an exploration that later finishes
+    reports it: one still open when its scope closes was abandoned, and its last path may be stale.
+*)
+let exploration_check_failed ctx =
+  Hashtbl.iter
+    (fun _ x -> if x.xstatus = Exploring && x.xfailing = None then x.xfailing <- x.xat)
+    ctx.open_explorations
+
+(* a failed check performed while an exploration is open names the path it failed on.
+   Only the prelude's own [check] operation counts, by its frozen identity. *)
+let check_op = lazy (Prelude_identity.pinned_identity "check" Resolve.KOp)
+
+let note_failed_check ctx op ~name args =
+  match (name, args) with
+  | "check", [ VCon { name = "false"; args = []; _ }; _ ] -> (
+      match Lazy.force check_op with
+      | Some check when Hash.equal check op -> exploration_check_failed ctx
+      | _ -> ())
+  | _ -> ()
+
+(* every exploration among [xs] still open was abandoned: an effect escaped it *)
+let judge_abandoned ctx xs =
+  List.iter
+    (fun x ->
+      if x.xstatus = Exploring then begin
+        Hashtbl.remove ctx.drivers x.xid;
+        x.xstatus <- Explored_abandoned;
+        ctx.abandoned_explorations <- ctx.abandoned_explorations + 1
+      end)
+    xs;
+  ctx.exploring <- List.filter (fun y -> y.xstatus = Exploring) ctx.exploring
 
 (** [capped_explorations ctx] counts the explorations that stopped at their limit in this run. *)
 let capped_explorations ctx = ctx.capped_explorations
@@ -850,19 +1043,36 @@ let capped_explorations ctx = ctx.capped_explorations
 (** [empty_explorations ctx] counts the explorations that completed no execution in this run. *)
 let empty_explorations ctx = ctx.empty_explorations
 
-(** [with_fresh_exploration ctx f] runs [f] in a fresh exploration scope and returns its reports
-    alongside [f]'s result; the enclosing scope is restored (and receives nothing) even when [f]
-    raises. *)
+(** [abandoned_explorations ctx] counts the explorations abandoned in this run. *)
+let abandoned_explorations ctx = ctx.abandoned_explorations
+
+(** [with_fresh_exploration ctx f] runs [f] in a fresh exploration scope and returns the
+    explorations it began, oldest first. When [f] returns, each one still open is judged abandoned.
+    The enclosing scope is restored (and receives nothing) even when [f] raises; an exception (fuel
+    exhaustion) leaves its explorations unjudged. *)
 let with_fresh_exploration ctx f =
   let outer = ctx.explored in
-  ctx.explored <- None;
+  ctx.explored <- Some [];
+  let close () =
+    let mine = Option.value ctx.explored ~default:[] in
+    ctx.explored <- outer;
+    List.iter
+      (fun x ->
+        (* after a normal end every one is judged; after an exception (fuel ran out) one left
+           open is dropped unjudged: the test is incomplete, not abandoned *)
+        if x.xstatus = Exploring then x.xstatus <- Explored_abandoned;
+        Hashtbl.remove ctx.drivers x.xid;
+        Hashtbl.remove ctx.open_explorations x.xid)
+      mine;
+    ctx.exploring <- List.filter (fun y -> y.xstatus = Exploring) ctx.exploring;
+    List.rev mine
+  in
   match f () with
   | result ->
-      let mine = ctx.explored in
-      ctx.explored <- outer;
-      (result, mine)
+      judge_abandoned ctx (Option.value ctx.explored ~default:[]);
+      (result, close ())
   | exception exn ->
-      ctx.explored <- outer;
+      ignore (close ());
       raise exn
 
 let empty_boundary_state =
@@ -2206,11 +2416,14 @@ let apply_unchecked ?site ?caller ctx (fn : Value.t) (args : Value.t list) (k : 
       else (
         charge_alloc ctx (1 + List.length args);
         SApply (VCon { con; name; args }, k))
-  | VOp { op; name; effect_ } -> perform_unchecked ?site ?caller ctx op ~name ~effect_ args k
+  | VOp { op; name; effect_ } ->
+      if Hashtbl.length ctx.open_explorations > 0 then note_failed_check ctx op ~name args;
+      perform_unchecked ?site ?caller ctx op ~name ~effect_ args k
   | VResume frames -> (
       match args with
       | [ v ] ->
           charge_frames frames;
+          note_multi_resume ctx fn frames;
           note_boundary_resume ctx frames v;
           SApply (v, frames @ k)
       | _ -> rt_arity "a resumption takes exactly one argument, got %d" (List.length args))
@@ -2351,6 +2564,10 @@ let rec eval_ref ctx ~trusted (h : Hash.t) (kind : Kernel.refkind) (k : kont) : 
           | Some v -> (
               if Hashtbl.mem ctx.empty_values h then
                 ctx.empty_explorations <- ctx.empty_explorations + 1;
+              if Hashtbl.mem ctx.resumed_values h then
+                ctx.resumed_explorations <- ctx.resumed_explorations + 1;
+              if Hashtbl.mem ctx.abandoned_values h then
+                ctx.abandoned_explorations <- ctx.abandoned_explorations + 1;
               match Hashtbl.find_opt ctx.evaluator_clean_memo h with
               | Some clean when clean == v -> (
                   match Hashtbl.find_opt ctx.evaluator_mutable_snapshots h with
@@ -2397,6 +2614,9 @@ let rec eval_ref ctx ~trusted (h : Hash.t) (kind : Kernel.refkind) (k : kont) : 
                   ctx.capture_ops <- false;
                   let frame = { frame_start = started; completed = []; segment_cells = 0 } in
                   let empties_at_start = ctx.empty_explorations in
+                  let resumed_at_start = ctx.resumed_explorations in
+                  let abandoned_at_start = ctx.abandoned_explorations in
+                  let first_exploration = ctx.next_exploration in
                   let saved_frames = !memo_frames in
                   memo_frames := frame :: saved_frames;
                   let v =
@@ -2421,6 +2641,22 @@ let rec eval_ref ctx ~trusted (h : Hash.t) (kind : Kernel.refkind) (k : kont) : 
                   in
                   if ctx.empty_explorations > empties_at_start then
                     Hashtbl.replace ctx.empty_values h ();
+                  (* a top-level computation runs to its end in isolation, so an
+                     exploration it began and did not finish was abandoned *)
+                  if ctx.next_exploration > first_exploration then begin
+                    let begun =
+                      Hashtbl.fold
+                        (fun id x acc -> if id >= first_exploration then x :: acc else acc)
+                        ctx.open_explorations []
+                    in
+                    judge_abandoned ctx begun;
+                    if ctx.explored = None then
+                      List.iter (fun x -> Hashtbl.remove ctx.open_explorations x.xid) begun
+                  end;
+                  if ctx.resumed_explorations > resumed_at_start then
+                    Hashtbl.replace ctx.resumed_values h ();
+                  if ctx.abandoned_explorations > abandoned_at_start then
+                    Hashtbl.replace ctx.abandoned_values h ();
                   (* the sub-run's trailing cells, charged at its end as a warm replay does *)
                   let tail_cells = frame.segment_cells in
                   let memo_charge =
@@ -2502,6 +2738,11 @@ and step_unchecked ctx (state : state) : state option =
               ops
           in
           let handler = { hret = (rbinder, rbody); hops; hscope = scope } in
+          (match ctx.pending_driver with
+          | Some id ->
+              ctx.pending_driver <- None;
+              if Hashtbl.mem ctx.open_explorations id then Hashtbl.replace ctx.drivers id handler
+          | None -> ());
           Some (SEval (scope, body, FHandle handler :: k))
       | Kernel.Quote payload -> (
           match live_splices payload with
@@ -2625,6 +2866,11 @@ let run_expr ctx (e : Kernel.expr) : (Value.t, Runtime_err.t) result =
   | exception Fuel_meter.Exceeded -> Error (fuel_error ctx)
 
 type captured_kont = Multi_kont of ctx * Value.frame list | Once_kont of ctx * Value.t
+
+let note_property_sample ctx = function
+  | Multi_kont (_, frames) ->
+      iter_crossed_drivers ctx ~root:true frames (fun x -> x.xresumed_outside <- true)
+  | Once_kont _ -> ()
 
 type capture =
   | CValue of Value.t

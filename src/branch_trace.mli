@@ -91,14 +91,16 @@ val explore :
   ?chooser:chooser ->
   ?emit:(execution -> unit) ->
   ?hidden:(effect_:string -> name:string -> int option -> bool) ->
+  ?on_branch:(unit -> unit) ->
   Eval.ctx ->
   world:Value.t ->
   body:Value.t ->
   (tree, Runtime_err.t) result
-(** [explore ctx ~world ~body] explores [world(entry)], where [entry] calls the thunk [body]. A
-    runtime failure ends its own execution ([Failed]); the others still run. Running out of fuel
-    caps the tree. [Error] when the prelude has no [explore.branch], when the chooser refused, or
-    when the call of [world] is not a valid initial state.
+(** [explore ctx ~world ~body] explores [world(entry)], where [entry] calls the thunk [body];
+    [on_branch] runs each time it takes over a continuation at an [explore.branch]. A runtime
+    failure ends its own execution ([Failed]); the others still run. Running out of fuel caps the
+    tree. [Error] when the prelude has no [explore.branch], when the chooser refused, or when the
+    call of [world] is not a valid initial state.
 
     With [emit], each finished execution is handed to it, in traversal order, instead of being kept:
     the returned tree's list is empty and the caller holds only what it keeps. [max_bytes] still

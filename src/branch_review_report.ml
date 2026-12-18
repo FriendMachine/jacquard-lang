@@ -1307,6 +1307,31 @@ let exported_case_name replay ~expect =
     (String.sub (Hash.to_hex replay.replay_report) 0 12)
     replay.replay_case replay.recorded.witness_old replay.recorded.witness_new (R.side_name expect)
 
+(* TraceEvent carries operation names and rendered arguments. Only write
+   them when the policy records every call and argument as full data.
+   No response or model state enters the test. *)
+let export_calls policy (side : replayed_side) =
+  let rec calls acc = function
+    | [] -> Some (List.rev acc)
+    | (event : T.event) :: rest -> (
+        match Observation_policy.rule_for policy event.operation with
+        | Some { arguments = Observation_policy.All_arguments; _ }
+          when List.for_all
+                 (fun arg ->
+                   match OT.field_of_value policy arg with OT.Data _ -> true | _ -> false)
+                 event.arguments ->
+            calls ((event.name, List.map Observation.render event.arguments) :: acc) rest
+        | _ -> None)
+  in
+  Option.bind side.execution (fun e -> calls [] e.events)
+
+let calls_source calls =
+  let event (name, args) =
+    Printf.sprintf "(%s, [%s])" (text_literal name)
+      (String.concat ", " (List.map text_literal args))
+  in
+  "[" ^ String.concat ", " (List.map event calls) ^ "]"
+
 let export replay ~expect =
   let options = replay.replay_options in
   let case = replay.replay_case in
@@ -1355,17 +1380,29 @@ let export replay ~expect =
           (R.side_name expect)
   in
   let pattern = B.datum_source expected in
+  let calls = export_calls options.policy expected_side in
   let* () =
     match returned other_side with
     | Some value -> (
-        match Observation_transcript.field_of_value options.policy value with
-        | Observation_transcript.Data data
-          when Option.map B.datum_source (B.parse_datum data) = Some pattern ->
-            cannot_export
-              "both versions return the same value in this condition (they differ in what they ask \
-               the model): a Case that pins the result would pass on both"
+        match OT.field_of_value options.policy value with
+        | OT.Data data when Option.map B.datum_source (B.parse_datum data) = Some pattern -> (
+            match (calls, export_calls options.policy other_side) with
+            | Some a, Some b when a <> b -> Ok ()
+            | _ ->
+                cannot_export
+                  "the answers coincide and the visible calls cannot distinguish these executions")
         | _ -> Ok ())
     | None -> Ok ()
+  in
+  let on_match =
+    match calls with
+    | None -> "\"\""
+    | Some calls ->
+        Printf.sprintf
+          "if list-eq-with(eq.for-pair(text.eq, eq.for-list(text.eq)), list.map(events, fn (event) \
+           -> match event { | TraceEvent(op, args, _) -> (op, args) }), %s) then \"\" else \"the \
+           modeled calls or their arguments changed\""
+          (calls_source calls)
   in
   let* arguments =
     List.fold_right
@@ -1424,7 +1461,9 @@ let export replay ~expect =
         entry
         (String.concat ", " (List.map B.datum_source arguments));
       Printf.sprintf
-        "    | Cons(ExploredRun(RunReturned(%s), Some((Some(_), _)), _, _), Nil) -> \"\"" pattern;
+        "    | Cons(ExploredRun(RunReturned(%s), Some((Some(_), _)), _, %s), Nil) -> %s" pattern
+        (if Option.is_some calls then "events" else "_")
+        on_match;
       "    | Cons(ExploredRun(_, Some((None, why)), _, _), Nil) -> why";
       Printf.sprintf "    | Cons(ExploredRun(RunReturned(_), _, _, _), Nil) -> %s"
         (text_literal (options.entry ^ " returned something else in the recorded condition"));
@@ -1445,6 +1484,12 @@ let export replay ~expect =
           "-- It pins the %s version's result in the one condition that execution met; --expect %s \
            chose that side."
           (R.side_name expect) (R.side_name expect);
+        (if Option.is_some calls then
+           "-- It checks the ordered operation names and arguments. Responses and model state are \
+            not pinned."
+         else
+           "-- Only the result and choices are pinned. The policy does not expose a complete call \
+            trace.");
         "-- It makes the recorded choices in order and explores nothing else. If the code or the";
         "-- model no longer meets those choices, or offers another outcome there, it fails and";
         "-- names the first step that differs.";

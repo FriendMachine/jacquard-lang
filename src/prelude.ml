@@ -195,7 +195,11 @@ let load ~dir store : ((string * Canon.decl_hashes list) list, Diag.t list) resu
               "emit-ref-opaque";
               "instance.fresh-v0";
               (* WARP.1: the runner's exploration report and the combinator's helpers *)
-              "explore.note-v0";
+              "explore.begin-v0";
+              "explore.at-v0";
+              "explore.completed-v0";
+              "explore.pruned-v0";
+              "explore.note-v1";
               "explore.each-v0";
               "explore.run-v0";
               (* TRACE.2: the traced exploration driver behind explore.traced *)
@@ -647,16 +651,42 @@ let wire_builtins (ctx : Eval.ctx) : (unit, Diag.t list) result =
           Ok (vbool (Instance_token.same left right))
       | [ _; _ ] -> Ok (vbool false)
       | args -> type_err "instance.same-v0" args);
-  optional_internal "explore.note-v0" (fun args ->
+  (* the exploration evidence the prelude's explore.up-to reports as it runs: an id when
+     it begins, the path of each execution it resumes, each completed and pruned execution, and the
+     end. One begun and never ended was abandoned: an effect escaped it. *)
+  optional_internal "explore.begin-v0" (fun args ->
       match args with
-      | [ Value.VInt executions; Value.VCon { name = "true"; _ } ] ->
-          Eval.note_exploration ctx ~executions ~complete:true;
+      | [ Value.VInt limit ] ->
+          Ok (Value.VInt (Eval.begin_exploration ~driver:true ctx ~limit:(Some limit)))
+      | args -> type_err "explore.begin-v0" args);
+  optional_internal "explore.at-v0" (fun args ->
+      match args with
+      | [ Value.VInt id; path ] ->
+          Eval.exploration_at ctx id path;
           Ok (Value.VTuple [])
-      | [ Value.VInt executions; Value.VCon { name = "false"; _ } ] ->
+      | args -> type_err "explore.at-v0" args);
+  optional_internal "explore.completed-v0" (fun args ->
+      match args with
+      | [ Value.VInt id ] ->
+          Eval.exploration_completed ctx id;
+          Ok (Value.VTuple [])
+      | args -> type_err "explore.completed-v0" args);
+  optional_internal "explore.pruned-v0" (fun args ->
+      match args with
+      | [ Value.VInt id ] ->
+          Eval.exploration_pruned ctx id;
+          Ok (Value.VTuple [])
+      | args -> type_err "explore.pruned-v0" args);
+  optional_internal "explore.note-v1" (fun args ->
+      match args with
+      | [ Value.VInt id; Value.VInt executions; Value.VCon { name = "true"; _ } ] ->
+          Eval.finish_exploration ctx id ~executions ~complete:true;
+          Ok (Value.VTuple [])
+      | [ Value.VInt id; Value.VInt executions; Value.VCon { name = "false"; _ } ] ->
           (* an exploration that stopped at its limit proves nothing about the executions it
              skipped: it is a runtime failure wherever it runs, and the test runner also fails the
              test and the run that saw it, even if the program caught the failure *)
-          Eval.note_exploration ctx ~executions ~complete:false;
+          Eval.finish_exploration ctx id ~executions ~complete:false;
           Error
             (Runtime_err.Diagnostic
                (Diag.error ~domain:Warp ~code:"E0905"
@@ -669,7 +699,7 @@ let wire_builtins (ctx : Eval.ctx) : (unit, Diag.t list) result =
                   ~next_step:
                     "Raise the limit with explore.up-to(limit, thunk), or explore fewer outcomes."
                   ~contrast:None ()))
-      | args -> type_err "explore.note-v0" args);
+      | args -> type_err "explore.note-v1" args);
   (* TRACE.2: explore.traced. The driver runs world(entry) on a fresh continuation and answers
      explore.branch itself; each recorded field is text in the debug.inspect spelling. *)
   (match
@@ -787,8 +817,9 @@ let wire_builtins (ctx : Eval.ctx) : (unit, Diag.t list) result =
                         vlist (List.map event execution.events);
                       ]
                   in
+                  let id = Eval.begin_exploration ctx ~limit:(Some limits.max_executions) in
                   let stopped ~executions ~next_step what =
-                    Eval.note_exploration ctx ~executions ~complete:false;
+                    Eval.finish_counted_exploration ctx id ~executions ~complete:false;
                     Error
                       (Runtime_err.Diagnostic
                          (Diag.error ~domain:Warp ~code:"E0905"
@@ -824,7 +855,11 @@ let wire_builtins (ctx : Eval.ctx) : (unit, Diag.t list) result =
                         && (String.equal rule name || String.equal rule (effect_ ^ "." ^ name)))
                       hidden
                   in
-                  match Branch_trace.explore ~limits ~emit ~hidden ctx ~world ~body with
+                  match
+                    Branch_trace.explore ~limits ~emit ~hidden
+                      ~on_branch:(fun () -> Eval.exploration_resumes ctx id)
+                      ctx ~world ~body
+                  with
                   | Error error -> Error error
                   | Ok { status; _ } -> (
                       let count = !count in
@@ -838,7 +873,7 @@ let wire_builtins (ctx : Eval.ctx) : (unit, Diag.t list) result =
                                   (explore.all, explore.traced) continued the body down more than \
                                   one path; offer the answers as outcomes of one explore.branch")
                           else (
-                            Eval.note_exploration ctx ~executions:count ~complete:true;
+                            Eval.finish_counted_exploration ctx id ~executions:count ~complete:true;
                             Ok
                               (Eval.returning_machine_built ctx
                                  (List.fold_left
@@ -2124,7 +2159,11 @@ and base_builtin_signatures (store : Store.t) : ((Hash.t * Types.scheme) list, D
           optional_sig "governance.resolve-operation-id" (fn [ text ] (result text hash))
           @ optional_sig "governance.effect-order-key" (fn [ hash ] text)
           @ hidden "governance.fresh-audit-run-id" (fn [] hash)
-          @ hidden "explore.note-v0" (fn [ int_ty; bool_ty ] (Types.TTuple []))
+          @ hidden "explore.begin-v0" (fn [ int_ty ] int_ty)
+          @ hidden "explore.at-v0" (fn [ int_ty; tlist text ] (Types.TTuple []))
+          @ hidden "explore.completed-v0" (fn [ int_ty ] (Types.TTuple []))
+          @ hidden "explore.pruned-v0" (fn [ int_ty ] (Types.TTuple []))
+          @ hidden "explore.note-v1" (fn [ int_ty; int_ty; bool_ty ] (Types.TTuple []))
           @ hidden "governance.require-audit-run-id" (fn [ hash; hash ] (Types.TTuple []))
         in
         Ok (base @ code_sigs @ governance_sigs)

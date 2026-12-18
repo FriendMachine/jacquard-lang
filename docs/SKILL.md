@@ -27,8 +27,7 @@ not include them. Together they are self-contained for public use. A
 repository checkout is needed only to develop the OCaml implementation, not to
 install or write Jacquard.
 
-This guide describes the current `main` branch. Where it differs from the
-latest release (0.3.0), the difference is marked **Since 0.3.0**. Every
+This guide describes Jacquard Core 0.4.0. Every
 `jacquard` example in this guide and its topic pages is run or checked by the
 repository's documentation tests (`test/docs-doctest`).
 
@@ -36,10 +35,10 @@ repository's documentation tests (`test/docs-doctest`).
 
 The release installer downloads a checksum-verified binary, the standard
 prelude, demos, and the C runtime used by native builds. It does not require
-OCaml, opam, or Dune.
+OCaml, opam, or Dune. On Linux x86-64 it requires glibc 2.38 or newer.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/FriendMachine/jacquard-lang/jacquard-core-0.3.0/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/FriendMachine/jacquard-lang/jacquard-core-0.4.0/scripts/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 jac --version
 jac run "$HOME/.local/share/jacquard/demos/basics/m1-fact.jac"

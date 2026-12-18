@@ -218,7 +218,7 @@ FAIL branch-review-...-case0-old2-new2-as-new/step: branch review case 0, witnes
 ```
 
 The export prints nothing; the last command exits 1. `2:2` are the execution
-numbers on the `witness` line; `--expect new` pins the new version's answer.
+numbers on the `witness` line; `--expect new` pins the new version's answer and calls.
 The Case replays the recorded choices and explores nothing else. Its name
 holds the review's identity, shown here as `...`; appending a line to a
 source file or to the cases file gives a different one. `-o` must end in
@@ -267,7 +267,7 @@ result: no difference found, but the review is not conclusive: 0 condition(s) fa
 - One input, the room `"hall"`, was checked. Timing was not modeled.
 - The trace property asks for some `heater-off` after a lost reading. A
   version that switched the heater off and then on again would pass it.
-- The exported regression pins the value `step` returns in one recorded
-  condition. A version that returned `"off"` there and left the heater on
-  would pass it; the trace test is what checks the heater.
+- The exported regression checks the answer and the ordered calls and
+  arguments in one recorded condition. The trace test still matters for
+  every other condition. Neither checks the physical heater.
 - Nothing is said about the real thermostat: the model is your claim about it.

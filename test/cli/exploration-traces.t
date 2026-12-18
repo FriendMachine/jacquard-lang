@@ -368,7 +368,8 @@ none of the files holds the key.
   cache: 1 hit, 0 ran
   $ grep -v '^leaky\|^  check\|^leaky = ' hidden/suite.jac > hidden/run.jac
   $ echo 'println(text.join-list(list.map(hidden-runs(), describe), " / "))' >> hidden/run.jac
-  $ (cd hidden && jacquard run --allow console --record run.log run.jac > /dev/null)
+  $ # An unseeded run can put the digits being tested in the log’s seed field.
+  $ (cd hidden && jacquard run --allow console --seed 7 --record run.log run.jac > /dev/null)
   $ ls hidden hidden/test-cache | sed 's/^[0-9a-f]\{64\}/<entry>/'
   hidden:
   report.json
@@ -665,4 +666,4 @@ test and the run.
           "executions": 4,
           "complete": true,
           "counts": "completed-executions",
-          "schedules": null
+          "schedules": null,

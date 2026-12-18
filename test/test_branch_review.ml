@@ -725,11 +725,11 @@ let test_commit_status_fix () =
 let test_commit_changed_argument () =
   let old_version = commit place_old and new_version = commit place_payload in
   let case = ran (commit_request old_version new_version ~model:"dedup") in
-  (* the two versions ask the same choice with different arguments: nothing says the model would
-     answer alike, though every value is the same *)
+  (* The call itself differs before the model gives either answer. *)
   Alcotest.(check string)
     "a changed argument with the same result"
-    "old=4 new=4 pairs=4 ambiguous=4 status=complete covered=1" (summary case);
+    "old=4 new=4 pairs=4 effect=4 status=complete covered=1" (summary case);
+  Alcotest.(check int) "visible argument change" 1 (R.exit_status [ case ]);
   let skip = { R.no_scope with skip = [ (new_version.operation "submit", 1) ] } in
   let skipped = ran (commit_request ~scope:skip old_version new_version ~model:"dedup") in
   Alcotest.(check string)

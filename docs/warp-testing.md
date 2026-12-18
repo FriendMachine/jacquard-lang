@@ -358,22 +358,71 @@ in a test body, a top-level value, a property or a relational case. It never ret
 partial list. If a program catches the failure (an `async.scope` turns it into a `Failed`
 value), the test during which it happened still fails and is not cached, and the run exits
 1 with a closing line naming the number of capped explorations, so no test or run passes on
-executions it skipped. An exploration that an outer handler abandons partway never ends,
-so it reports nothing.
+executions it skipped.
+
+An exploration that an effect escapes partway is **abandoned**: it began and never finished,
+so it returns nothing and nobody saw the executions it did not reach. The usual way is an
+`abort` (or `throw`) inside the explored thunk handled outside `explore.all`:
+
+```
+example = Case("exploration", fn () -> {
+  let runs = abort.or(fn () -> explore.all(fn () ->
+    if explore.branch("flip", [True, False]) then abort() else 1), [])
+  check.true(list.all?(runs, fn (r) -> match r { | (v, _) -> eq(v, 2) }), "always 2")
+})
+```
+
+Here the first execution aborts, `abort.or` returns its fallback `[]`, and the check holds
+vacuously although the second execution would have returned `1`. The runner keeps a record of
+every exploration from the moment it begins, so it sees this one end without finishing. An
+ordinary run still passes the case and adds a note naming the exploration (its number in the
+order the case began them), the path it escaped from and how many executions it had
+completed:
+
+```text
+PASS example/exploration (1 check)
+  note: exploration 1 was abandoned on path [flip=0] after 0 completed executions: an effect escaped it before it finished; `jacquard test --strict` fails this test
+```
+
+`jacquard test --strict` reports the case `UNFINISHED` with the same reason. An `abort`
+handled inside the explored thunk is not an escape: that execution completes with the
+handler's value. Pruning with an empty outcome list is not one either: a pruned path ends the
+execution on purpose, and the exploration still finishes. An abandoned exploration's count is
+not printed on the `PASS` line, which counts only explorations that finished. A hard failure
+inside an explored thunk (`fail(message)` or a runtime error) also leaves the exploration
+unfinished: the test fails anyway and its `FAIL` line does not mention it, while the `--report`
+file records the exploration as abandoned, with `abandoned_on` naming the path of the execution
+that failed.
+
+One more shape cannot be credited: an operation inside an exploration answered with
+`explore.branch` by a handler *outside* it (for example a world handler between two nested
+`explore.all` calls). The outer exploration then resumes the inner one once per outer outcome,
+and an escape in one of those resumptions is hidden by another that finishes. The runner marks
+such an exploration as resumed by an enclosing exploration (`explore.all`, `explore.up-to` or
+`explore.traced`); an ordinary run notes it and `--strict` does not credit the test, even when
+every resumption happened to finish. Put the handler inside the inner `explore.all` instead.
+A user handler outside the exploration that calls the same continuation twice also
+makes completion uncertain. A property driver taking a sample inside the exploration
+has the same restriction in sampled and exhaustive runs. Draw the input first, then
+explore the executions for that input. A single local resumption remains safe.
 
 The count is the number of executions that finished before the exploration ended, followed by
-one of two words. `complete` means every outcome was explored, including a tree of exactly the
-limit. `capped` means the exploration stopped at its limit with outcomes left; the case fails,
-and the count is the limit, not the size of the tree:
+a completion status. `resumed from outside` means completion is uncertain. `complete` means every outcome was explored, including a tree of exactly the
+limit. `abandoned` means that, besides the explorations that finished, the case ran one that
+was abandoned (above); a note line names it. `capped` means the exploration stopped at its
+limit with outcomes left; the case fails, and the count is the limit, not the size of the tree:
 
 ```text
 FAIL over-limit/three of four (3 executions explored, capped)
 ```
 
-A test that ran several explorations reports their sum (a case run under several seeded
-schedules reports the sum over every schedule), and is `complete` only when every one of them
-was. An exploration inside an explored thunk runs once for each outer execution that reaches it, and
-each run is counted, so the total is a number of executions run and not a number of distinct paths.
+A test that ran several explorations reports their sum, and is `complete` only when every one
+of them was. An exploration inside an explored thunk runs once for each outer execution that
+reaches it, and each run is counted, so the total is a number of executions run and not a number
+of distinct paths. A case run under `--schedules N` explores again in each of the N runs, which
+repeats the same choices: its line gives the count of one run, `10 executions explored in each
+of 3 schedules`, or `up to 10 executions explored in one of 3 schedules` when the runs differ
+(the body's choices depend on the schedule), and never the sum over runs.
 A case that explored but made no checks reports the count on its `WARN` line. A cached
 result repeats the count it was stored with; a capped case is never cached, so `capped` always
 describes this run. The closing line counts explorations, not executions, and counts only those
@@ -384,7 +433,9 @@ it again. `Prop` and relational cases do not print counts. A count is reported b
 that runs the exploration: an exploration in a top-level value that several cases read is
 evaluated once, so only the first case to read it reports the count (its limit still applies
 to every reader). Check labels inside an explored thunk do not name the path; collect the
-paths from the result to report which executions failed.
+paths from the result to report which executions failed. The `--report` file records, for each
+exploration, the path of the execution in which the test's first failed check ran, when that
+check ran inside the explored thunk.
 
 `jacquard test --scaffold FILE.jac` writes this boilerplate for you. It checks FILE and prints
 a test source to save next to it, then run with `jacquard test FILE.jac FILE-explore-test.jac`:
@@ -695,6 +746,14 @@ PASS twice-explored/twice on every outcome (TODO: state the property) (1 check, 
   computed once in a run, but an exploration that completed nothing while it was computed
   counts against every test that reads the value, in whatever order the tests run and whether
   or not their results come from the cache.
+- ran or relies on an exploration that was abandoned (an effect such as `abort` escaped it
+  before it finished; see "Exploring every outcome of your own effect"), by the same rules: on its own, in a
+  `let` around the cases, or in a top-level value the test reads, also from the cache. The
+  reason names the exploration by its number in the case, the path it escaped from, and the
+  executions it had completed, whether the escape came on the first path or after others
+  completed;
+- ran or relies on an exploration resumed from outside (see the same
+  section);
 - yielded no case at all (an empty `Group`, or one built from an empty list): it is reported
   under the test's own name as having made no checks, in ordinary runs too.
 
@@ -702,8 +761,13 @@ Markers are looked for per top-level test: the cases of one `Group` share its de
 one marker anywhere in the group makes each of its cases unfinished.
 
 A strict run that discovers no test at all prints `UNFINISHED no test was discovered`, and
-one in which every test was skipped or refused prints `UNFINISHED no test ran`. The
-closing line counts unfinished tests, and any of these makes the run exit 1. A test that prunes
+one in which every test was skipped or refused prints `UNFINISHED no test ran`. A strict run
+in which some tests ran but others were skipped or refused (a world test without its
+`--allow` grants) verified only part of the suite: after the closing line it prints, for
+example, `UNFINISHED partial run: 1 test did not run (1 refused, 0 skipped)`. Skipped and
+refused tests are treated alike, as for `no test ran`: neither ran. The closing line counts
+unfinished tests, and any of these makes the run exit 1. An ordinary run reports the same
+counts on its closing line and exits as before. A test that prunes
 some paths on purpose and still completes an execution passes. Strict mode does not judge
 whether a property you wrote is a good one. Evidence: `test/cli/test-strict.t`.
 
@@ -725,20 +789,26 @@ quotes its replay command, which names the prelude directory it was given). It i
 of a label or message that is not valid UTF-8 is written as U+FFFD.
 
 ```json
-{ "format": "jacquard-test-report", "version": 1,
+{ "format": "jacquard-test-report", "version": 2,
   "run": { "strict": false, "seed": 1, "schedules": null,
            "properties": { "mode": "sampled", "samples": 100 }, "cache": false },
   "tests": [ { "name": "nine/nine executions", "test": "nine", "kind": "hermetic",
                "status": "pass", "credited": true,
                "evidence": "checks", "checks": 1, "cases": null,
                "exploration": { "executions": 9, "complete": true,
-                                "counts": "completed-executions", "schedules": null },
-               "empty_exploration": false,
+                                "counts": "completed-executions", "schedules": null,
+                                "distinct_executions": 9, "abandoned": 0,
+                                "explorations": [
+                                  { "run": 1, "limit": 10000, "completed": 9, "pruned": 0,
+                                    "abandoned": 0, "capped": false, "ended": "complete",
+                                    "failing_path": null, "abandoned_on": null,
+                                    "resumed_outside": false } ] },
+               "empty_exploration": false, "abandoned_exploration": false,
                "cached": false, "unfinished": [], "unresolved": [],
                "detail": null, "failures": null } ],
   "totals": { "passed": 1, "failed": 0, "skipped": 0, "refused": 0, "incomplete": 0,
               "unfinished": 0, "cache_hits": 0, "ran": 1 },
-  "tests_discovered": 1, "capped_explorations": 0, "exit": 0 }
+  "partial": null, "tests_discovered": 1, "capped_explorations": 0, "exit": 0 }
 ```
 
 `run` records the settings that decide what the numbers mean: `strict`, the `seed`, the
@@ -756,30 +826,64 @@ One entry of `tests` per verdict the run prints, in the same order:
 | `credited` | whether this run counts the entry as verified: `pass` or `no-checks`, and under `--strict` only with an empty `unfinished` |
 | `evidence` | what a passing count counts: `checks`, `checks-under-schedules`, `sampled-cases` (a `Prop` under sampling), `exhaustive-cases` (a `Prop` verified over its whole domain) or `relational` |
 | `checks`, `cases` | the number of checks, or of property cases; `null` where the other applies or the test did not pass |
-| `exploration` | `null` when the test reported no exploration, which is not zero executions. Otherwise `executions` (completed executions, summed over the test's explorations, nested ones included), `complete` (false when an exploration stopped at its limit), and `counts`: `completed-executions`, or `completed-executions-summed-over-schedules` with the number of `schedules`, which is a sum over runs and not a number of distinct executions. Only a `Case` runs under `--schedules`; a world test, a property and a relational test run once and say `completed-executions`. A property or relational test does not report the explorations it runs: its `exploration` is `null`, as its printed line has no count |
+| `exploration` | `null` when the test began no exploration, which is not zero executions. Otherwise the version-1 fields, with the same meaning: `executions` (completed executions, summed over every exploration of every run, nested ones included), `complete` (false when an exploration stopped at its limit, was abandoned, or was resumed from outside), and `counts`: `completed-executions`, or `completed-executions-summed-over-schedules` with the number of `schedules`. Then `distinct_executions`, the completed executions of one run of the test (the largest, if runs differ): without `--schedules` it equals `executions`; under `--schedules N` each run repeats the same choices, so this, not `executions`, is the coverage, and it is a lower bound when the body's choices depend on the schedule. `abandoned` counts abandoned explorations, and `explorations` lists one record per exploration in the order they began (below). Only a `Case` runs under `--schedules`; a world test, a property and a relational test run once and say `completed-executions`. A property or relational test does not report the explorations it runs: its `exploration` is `null`, as its printed line has no count, but an exploration it abandons still makes it `abandoned_exploration` |
 | `empty_exploration` | whether an exploration the test ran or relies on (through a value it reads) completed no execution, even when `executions` is above zero because another exploration completed some |
+| `abandoned_exploration` | whether an exploration the test ran or relies on (in a `let` around its cases, or a top-level value it reads, from the cache too) was abandoned |
 | `cached` | whether the verdict was read from the cache; a cached entry otherwise equals the fresh one |
-| `unfinished` | why a strict run would not credit the entry: `scaffold-marker`, `no-checks`, `no-completed-execution`. Filled in whether or not the run is strict |
+| `unfinished` | why a strict run would not credit the entry: `scaffold-marker`, `no-checks`, `no-completed-execution`, `abandoned-exploration`, `resumed-exploration`. Filled in whether or not the run is strict |
 | `unresolved` | the scaffold markers the test's definition still reaches |
 | `detail` | the runner's note as printed (sample counts, seeds, refusal reason, budget); for people, not for parsing |
 | `failures` | for `fail`: `checks`, the failed checks' messages, and `error`, the runtime error or `null`, as printed. A case that fails under `--schedules` stops at the failing schedule: its `detail` says which, and its count covers the runs up to it |
 
 `totals` are the numbers of the closing line (`unfinished` counts only under `--strict`) and of
-the cache line (`cache_hits`, `ran`; without a cache every entry counts as `ran`).
+the cache line (`cache_hits`, `ran`; without a cache every entry counts as `ran`). `partial` is
+`null` when every entry reached a verdict, and otherwise says how many did not run:
+`{"did_not_run": N, "refused": R, "skipped": S}`. It is filled in whether or not the run is
+strict; under `--strict` a non-null `partial` makes the run exit 1.
 `capped_explorations` is the number of explorations that stopped at their limit during this
 suite, caught or not. `exit` is the process's exit status and follows from the rest: 1 for a
-failure, a capped exploration, or under `--strict` an unfinished entry or a run in which no
-test reached a verdict (`passed`, `failed`, `incomplete` and `unfinished` are all zero);
+failure, a capped exploration, or under `--strict` an unfinished entry, a run in which no
+test reached a verdict (`passed`, `failed`, `incomplete` and `unfinished` are all zero), or a
+partial run (`partial` is not `null`);
 2 for an incomplete test; otherwise 0. A test that yields no case has one entry under its own
 name with status `no-checks`.
 
-Version 1 reports what the runner records. It does not report an exploration's limit, how many
-paths were pruned, a count per exploration when a test runs several, or the path of the failing
-execution: an exploring test's failure names the test and its check, and the test itself decides
-which paths its message shows. Failure messages and labels are the test author's text and are
-copied as printed. The `exploration` object is the count schema other reports are meant to reuse
-(`Warp.exploration_json`); the behavior review report (format 1) is read back byte for byte and is
-unchanged. Evidence: `test/cli/test-report.t`.
+Each record of `exploration.explorations` is one exploration a test began, in the order it began
+them (an exploration inside an explored thunk has one record for each outer execution that
+reached it):
+
+| field | meaning |
+|---|---|
+| `run` | which run of the test began it, from 1: a `Case` under `--schedules N` runs N times; 1 otherwise |
+| `limit` | the most executions it could complete (10000 for `explore.all`, the limit given to `explore.up-to` or `explore.traced-up-to`) |
+| `completed` | executions that returned a value; for an abandoned exploration, those completed before it was abandoned |
+| `pruned` | paths ended by an empty outcome list, on purpose; `null` for `explore.traced`, which does not count them |
+| `abandoned` | 1 when an effect escaped the exploration before it finished, otherwise 0 |
+| `capped` | whether it stopped at its limit with outcomes left (E0905) |
+| `ended` | `complete`, `capped` or `abandoned` |
+| `failing_path` | when the test's first failed check ran inside this exploration's thunk, the choice path of that execution up to the check, as `site=index` labels (no values); otherwise `null`. Only an exploration that finished reports it |
+| `abandoned_on` | for an abandoned exploration, the choice path of the execution the effect escaped from (`[]` when it escaped before the first choice); otherwise `null` |
+| `resumed_outside` | whether this exploration was resumed from outside, so it cannot be shown that every resumption finished; strict mode does not credit it |
+
+When counts add up to more than the executions explored: `executions` sums over every
+exploration a test began, so the same execution counts again when it is explored by two tests,
+by two cases that each explore it, by two commands (each run reports its own), by an inner
+exploration run once per outer execution (each run of it is counted), and by every repeat under
+`--schedules` (use `distinct_executions`). A top-level value is computed once per run, so its
+exploration is reported only by the first case to read it, and a cached entry repeats the counts
+it was stored with: summing `executions` over a report does not give a number of distinct
+executions, and summing over several reports counts each test once per report.
+
+Version 2 (this version) replaced version 1's single `exploration` sum by the per-exploration
+records above and added `distinct_executions`, `abandoned`, `abandoned_exploration`, the
+`abandoned-exploration` and `resumed-exploration` reasons, and the top-level `partial`. Every
+version-1 field is still present with its meaning, except that `exploration` is no longer `null`
+for a test whose only exploration was abandoned, and `complete` is also false for an abandoned
+exploration. No code in this repository reads a test report, so nothing else changed; a reader
+of version 1 that ignores unknown fields reads a version-2 report. Failure messages and labels
+are the test author's text and are copied as printed. The behavior review report (format 1)
+does not use this schema, is read back byte for byte and is unchanged. Evidence:
+`test/cli/test-report.t`, `test/cli/test-strict.t`.
 
 ### Replaying one failing path
 
@@ -866,7 +970,9 @@ count. Strict verification advances it to `warp-v8`: a property none of whose
 cases made a check is now recorded as having made no checks (an earlier build
 cached it as a pass), and an outcome records how many of its explorations
 completed no execution. Existing `warp-v1` to `warp-v7` files remain harmless in
-the result store but cannot satisfy a `warp-v8` lookup.
+the result store but cannot satisfy a `warp-v8` lookup. The current epoch is
+`warp-v10`. It rejects cached passes from before the abandoned and externally
+resumed exploration checks.
 
 Coverage gets the same semantic treatment: the interpreter records which
 definition hashes were evaluated under test, and `jacquard test --coverage` reports

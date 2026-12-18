@@ -86,7 +86,7 @@ Unknown fields fail closed, duplicates and budgets are refused:
   $ jacquard project check > "$top/pipe.out" 2>&1 || echo "exit=$?"; grep -A1 'error\[E17' < "$top/pipe.out"
   exit=1
   error[E1704]: The running Core does not satisfy the project's requirement.
-    Cause: the project requires Core 9.0 (same major, at least that minor); running 0.3.0
+    Cause: the project requires Core 9.0 (same major, at least that minor); running 0.4.0
 
 Without a manifest the search stops at the repository root:
 

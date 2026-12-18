@@ -401,13 +401,13 @@ and an escape in one of those resumptions is hidden by another that finishes. Th
 such an exploration as resumed by an enclosing exploration (`explore.all`, `explore.up-to` or
 `explore.traced`); an ordinary run notes it and `--strict` does not credit the test, even when
 every resumption happened to finish. Put the handler inside the inner `explore.all` instead.
-Two resumers are not detected: a handler of your own that resumes one continuation twice
-(outside `explore.all`, around an exploration that is still running), and a property's driver
-resuming a `sample` made inside an exploration. Do not rely on `--strict` to catch an escape in
-those shapes.
+A user handler outside the exploration that calls the same continuation twice also
+makes completion uncertain. A property driver taking a sample inside the exploration
+has the same restriction in sampled and exhaustive runs. Draw the input first, then
+explore the executions for that input. A single local resumption remains safe.
 
 The count is the number of executions that finished before the exploration ended, followed by
-one of three words. `complete` means every outcome was explored, including a tree of exactly the
+a completion status. `resumed from outside` means completion is uncertain. `complete` means every outcome was explored, including a tree of exactly the
 limit. `abandoned` means that, besides the explorations that finished, the case ran one that
 was abandoned (above); a note line names it. `capped` means the exploration stopped at its
 limit with outcomes left; the case fails, and the count is the limit, not the size of the tree:
@@ -752,7 +752,7 @@ PASS twice-explored/twice on every outcome (TODO: state the property) (1 check, 
   reason names the exploration by its number in the case, the path it escaped from, and the
   executions it had completed, whether the escape came on the first path or after others
   completed;
-- ran an exploration that an enclosing exploration resumed from outside (see the same
+- ran or relies on an exploration resumed from outside (see the same
   section);
 - yielded no case at all (an empty `Group`, or one built from an empty list): it is reported
   under the test's own name as having made no checks, in ordinary runs too.
@@ -863,7 +863,7 @@ reached it):
 | `ended` | `complete`, `capped` or `abandoned` |
 | `failing_path` | when the test's first failed check ran inside this exploration's thunk, the choice path of that execution up to the check, as `site=index` labels (no values); otherwise `null`. Only an exploration that finished reports it |
 | `abandoned_on` | for an abandoned exploration, the choice path of the execution the effect escaped from (`[]` when it escaped before the first choice); otherwise `null` |
-| `resumed_outside` | whether an enclosing exploration resumed this one from outside, so it cannot be shown that every resumption finished; strict mode does not credit it |
+| `resumed_outside` | whether this exploration was resumed from outside, so it cannot be shown that every resumption finished; strict mode does not credit it |
 
 When counts add up to more than the executions explored: `executions` sums over every
 exploration a test began, so the same execution counts again when it is explored by two tests,
@@ -970,7 +970,9 @@ count. Strict verification advances it to `warp-v8`: a property none of whose
 cases made a check is now recorded as having made no checks (an earlier build
 cached it as a pass), and an outcome records how many of its explorations
 completed no execution. Existing `warp-v1` to `warp-v7` files remain harmless in
-the result store but cannot satisfy a `warp-v8` lookup.
+the result store but cannot satisfy a `warp-v8` lookup. The current epoch is
+`warp-v10`. It rejects cached passes from before the abandoned and externally
+resumed exploration checks.
 
 Coverage gets the same semantic treatment: the interpreter records which
 definition hashes were evaluated under test, and `jacquard test --coverage` reports

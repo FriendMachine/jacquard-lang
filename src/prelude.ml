@@ -656,7 +656,8 @@ let wire_builtins (ctx : Eval.ctx) : (unit, Diag.t list) result =
      end. One begun and never ended was abandoned: an effect escaped it. *)
   optional_internal "explore.begin-v0" (fun args ->
       match args with
-      | [ Value.VInt limit ] -> Ok (Value.VInt (Eval.begin_exploration ctx ~limit:(Some limit)))
+      | [ Value.VInt limit ] ->
+          Ok (Value.VInt (Eval.begin_exploration ~driver:true ctx ~limit:(Some limit)))
       | args -> type_err "explore.begin-v0" args);
   optional_internal "explore.at-v0" (fun args ->
       match args with

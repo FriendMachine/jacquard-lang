@@ -536,9 +536,11 @@ the other finishes, so it cannot be credited either.
   > })
   > EOF
   $ jacquard test --strict --no-cache resumed.jac --report resumed.json; echo "exit:$?"
-  UNFINISHED probe/inner resumed from outside: exploration 2 was resumed by an enclosing exploration (an operation inside it was answered with explore.branch outside it), so it cannot be shown that every resumption finished
+  UNFINISHED probe/inner resumed from outside: exploration 2 was resumed from outside, so it cannot be shown that every resumption finished
   0 passed, 0 failed, 0 skipped, 0 refused, 1 unfinished
   exit:1
+  $ grep '"complete":' resumed.json
+          "complete": false,
   $ grep '"resumed_outside"' resumed.json
               "resumed_outside": false
               "resumed_outside": true
@@ -561,7 +563,7 @@ The same holds when `explore.traced` is the enclosing exploration.
   > })
   > EOF
   $ jacquard test --strict --no-cache traced.jac; echo "exit:$?"
-  UNFINISHED probe/inner resumed by explore.traced: exploration 2 was resumed by an enclosing exploration (an operation inside it was answered with explore.branch outside it), so it cannot be shown that every resumption finished
+  UNFINISHED probe/inner resumed by explore.traced: exploration 2 was resumed from outside, so it cannot be shown that every resumption finished
   0 passed, 0 failed, 0 skipped, 0 refused, 1 unfinished
   exit:1
 
@@ -685,3 +687,48 @@ the test runs again, and nothing crashes.
   0 passed, 0 failed, 0 skipped, 0 refused, 1 unfinished
   cache: 0 hit, 1 ran
   exit:1
+
+A multi-shot resumption crossing the exploration boundary can abandon one path and
+finish another. A property driver also takes over the exploration at a sample site.
+A handler within the exploration does neither.
+
+  $ cat > outside.jac <<'JAC'
+  > multi effect Coin where { flip : () -> Bool }
+  > twice : Test
+  > twice = Case("outer handler", fn () -> {
+  >   let runs = handle abort.or(fn () -> explore.all(fn () -> if flip() then abort() else 1), []) {
+  >     | return v -> v
+  >     | flip() resume k -> { let _ = k(True); k(False) }
+  >   }
+  >   check.true(True, "vacuous")
+  > })
+  > inside = Case("inner handler", fn () -> {
+  >   let runs = explore.all(fn () -> handle flip() { | return v -> v | flip() resume k -> k(True) })
+  >   check.true(True, "valid")
+  > })
+  > draw = Prop("property", fn () -> {
+  >   let runs = explore.all(fn () -> sample(Bernoulli(0.5)))
+  >   check.true(True, "draw")
+  > })
+  > JAC
+  $ for opt in '--samples 2 --seed 1' '--exhaustive'; do jacquard test --strict --no-cache $opt outside.jac; echo "exit:$?"; done
+  UNFINISHED draw/property: an exploration was resumed from outside, so completion of every path is unverified
+  PASS inside/inner handler (1 check, 1 execution explored, complete)
+  UNFINISHED twice/outer handler: exploration 1 was resumed from outside, so it cannot be shown that every resumption finished
+  1 passed, 0 failed, 0 skipped, 0 refused, 2 unfinished
+  exit:1
+  UNFINISHED draw/property: an exploration was resumed from outside, so completion of every path is unverified
+  PASS inside/inner handler (1 check, 1 execution explored, complete)
+  UNFINISHED twice/outer handler: exploration 1 was resumed from outside, so it cannot be shown that every resumption finished
+  1 passed, 0 failed, 0 skipped, 0 refused, 2 unfinished
+  exit:1
+
+The finished path may be the first one resumed. The cache must retain that verdict.
+
+  $ sed 's/k(True); k(False)/k(False); k(True)/' outside.jac > reverse.jac
+  $ jacquard test --strict --exhaustive --cache-dir reverse-cache reverse.jac > reverse.out
+  [1]
+  $ jacquard test --strict --exhaustive --cache-dir reverse-cache reverse.jac > cached-reverse.out
+  [1]
+  $ grep '^UNFINISHED twice' cached-reverse.out
+  UNFINISHED twice/outer handler: exploration 1 was resumed from outside, so it cannot be shown that every resumption finished [cached]

@@ -347,13 +347,16 @@ type exploration = {
   mutable xfailing : Value.t option;
       (** the path at the first failed check made while this exploration was open *)
   mutable xresumed_outside : bool;
-      (** an enclosing exploration resumed an execution while this one was still exploring, so this
-          one's executions were continued once per outer outcome *)
+      (** An enclosing driver or a reused handler continuation resumed this exploration. *)
 }
 (** One exploration's evidence, as the prelude's [explore.*] combinators report it. *)
 
-val begin_exploration : ctx -> limit:int option -> int
-(** [begin_exploration ctx ~limit] opens one exploration and returns its id. *)
+val begin_exploration : ?driver:bool -> ctx -> limit:int option -> int
+(** [begin_exploration ctx ~limit] opens one exploration and returns its id. [driver:true] registers
+    the prelude's immediately following handler as its boundary. *)
+
+val resumed_explorations : ctx -> int
+(** Count finished explorations resumed externally, including reads of dependent values. *)
 
 val exploration_at : ctx -> int -> Value.t -> unit
 (** [exploration_at ctx id path] records the choice path of the execution about to resume. *)
@@ -500,6 +503,9 @@ type captured_kont
     captures retain one shared affine budget. Captures are bound to their originating evaluator
     context. The representation is sealed so a Once capture cannot be converted back into raw
     frames. *)
+
+val note_property_sample : ctx -> captured_kont -> unit
+(** Marks explorations crossed by a property driver's sample continuation. *)
 
 type capture =
   | CValue of Value.t

@@ -304,7 +304,7 @@ exactly that commit:
 ```sh
 JACQUARD_RELEASE_REF=HEAD \
 JACQUARD_RELEASE_BASE=60b0c4151ea60373b831294ec22a6c89065d3473 \
-JACQUARD_RELEASE_STAGES=core|gm12b|native-clang|native-gcc \
+JACQUARD_RELEASE_STAGES=core \
 scripts/release/reproduce-0.4.sh
 ```
 
@@ -345,7 +345,7 @@ stale head. A cancelled run leaves no marker, so if that head is tagged anyway
 its tag reproduces in full, unless another successful release push run of the
 same commit left one. Tag and dispatch runs are never cancelled.
 
-The script checks the 0.4 manifest against the release base, then verifies the 0.3 and 0.2 manifests at their tags, that the
+The script verifies the 0.3 and 0.2 manifests at their tags, the 0.4 manifest against the release base, that the
 published 0.2 and 0.3 documents are unchanged since those tags
 (`scripts/release/check-frozen-releases.sh`, which the development gate also
 runs), and every historical publication before running the build, test,

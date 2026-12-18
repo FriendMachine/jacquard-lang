@@ -475,4 +475,4 @@ For a release reviewer:
 2. `release/0.4/CLAIMS.md`
 3. `release/0.4/LIMITS.md`
 4. `release/0.4/REPRO.md`
-5. from the repository root, run `scripts/release/reproduce-0.3.sh`
+5. from the repository root, run `scripts/release/reproduce-0.4.sh`

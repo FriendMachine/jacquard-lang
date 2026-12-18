@@ -457,6 +457,12 @@ every choice both made (named by site and occurrence) took the same outcome. Eac
 and carries its share of the case; the counts of a case always sum to its pairs. The two trees
 need not have the same size.
 
+A changed call argument is an effect witness before the model answers if the
+shared choice site occurs once on each side, the same operation occupies
+the same call position and both arguments are fully visible. This does not
+assert that the model would answer different questions alike. Repeated
+unkeyed sites can still be ambiguous. Name the key in the site to distinguish them.
+
 **Scope.** These are part of the request and are printed first in the summary:
 
 - `--skip OP:POSITION`: an argument that the same-question rule does not read.
@@ -561,7 +567,10 @@ source of one Warp `Case`. The Case carries its own small handler, which answers
 the model with the recorded outcome of the `SIDE` execution, in order, and checks that the
 outcome at the recorded position is still the recorded one; it calls the entry (or
 adapter) with the case's arguments under the model and checks that the result matches what
-that side returned. It explores nothing: it is one run. Run it with `jacquard test VERSION
+that side returned. When the policy records every call and argument as full data,
+the Case also checks the ordered operation names and rendered arguments. It
+does not check responses, operation hashes or the final model state. The generated
+header says what the Case checks. It replays a single execution. Run it with `jacquard test VERSION
 CASES FILE`.
 
 - **The reviewer names the side.** `--expect new` pins the new version's answer (the usual
@@ -576,8 +585,8 @@ CASES FILE`.
   from replay: replay is strict about identity and refuses changed files; the exported Case
   is meant to be run on changed files and reports drift as a failure.
 - Export refuses (E1019), and writes nothing, when the witness is not reproduced; the chosen
-  side returned no value in that condition; both sides return the same value (they differ in
-  what they ask the model, and a Case that pins the result would pass on both); the policy
+  side returned no value in that condition; both sides return the same value and the
+  fully visible calls cannot distinguish them; the policy
   does not record results or does not record the value in full; an argument or the result
   holds a Real, a Hash, quoted code or a value that is not data; an outcome taken on the
   recorded path is such a value, or is one the policy does not record in full (the Case pins

@@ -423,6 +423,34 @@ let compare_values policy (old_leaf : T.leaf) (new_leaf : T.leaf) =
   | T.Stopped, T.Stopped -> (Same, None)
   | _ -> (Certain, None)
 
+(* A different question does not justify comparing the answers. But when
+   both executions reached the same unambiguous call, its visible arguments
+   already witness an effect difference, before the model answers. Never
+   infer a match for a repeated site (e.g. two payments in reverse order),
+   or from an argument the policy suppressed or clipped. *)
+let argument_witness old_view new_view (a : T.choice) (b : T.choice) =
+  let single view choice = not (Hashtbl.mem view.choices (choice.T.site, 2)) in
+  let event view call =
+    List.find_map
+      (fun ((event : T.recorded_event), _) ->
+        if event.recorded_call = call then Some event else None)
+      view.recorded
+  in
+  match (a.asked_by, b.asked_by) with
+  | Some i, Some j when i = j && single old_view a && single new_view b -> (
+      match (event old_view i, event new_view j) with
+      | Some left, Some right when Hash.equal left.recorded_operation right.recorded_operation ->
+          List.exists
+            (function
+              | pos, OT.Data x -> (
+                  match List.assoc_opt pos right.recorded_arguments with
+                  | Some (OT.Data y) -> not (String.equal x y)
+                  | _ -> false)
+              | _ -> false)
+            left.recorded_arguments
+      | _ -> false)
+  | _ -> false
+
 let verdict policy scope ~conflicted old_view new_view =
   let pairs = shared old_view new_view in
   let conflict view =
@@ -433,15 +461,24 @@ let verdict policy scope ~conflicted old_view new_view =
   if conflict old_view || conflict new_view then (Inconclusive `Conflict, [])
   else
     let questions =
-      all
-        (List.map
-           (fun (a, b) ->
-             compare_questions
-               (question scope old_view.execution a)
-               (question scope new_view.execution b))
-           pairs)
+      List.map
+        (fun (a, b) ->
+          ( compare_questions
+              (question scope old_view.execution a)
+              (question scope new_view.execution b),
+            a,
+            b ))
+        pairs
     in
-    match questions with
+    match all (List.map (fun (answer, _, _) -> answer) questions) with
+    | Certain
+      when List.for_all
+             (function
+               | Same, _, _ -> true
+               | Certain, a, b -> argument_witness old_view new_view a b
+               | Undecided, _, _ -> false)
+             questions ->
+        (Differ Effect, [])
     | Certain -> (Unmatched `Ambiguous, [])
     | Undecided -> (Inconclusive `Unsupported, [])
     | Same -> (

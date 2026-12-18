@@ -386,6 +386,7 @@ The reviewer names the side; without `--expect` nothing is written.
   -- Regression case exported by `jacquard review branches --replay`.
   -- From case 0, witness 2:2 (differ kind=decision) of branch review c29f747537ed4fbb3dad64d2bc5b61b38c13d19a66b4f408654dd0884d3e6ac7.
   -- It pins the new version's result in the one condition that execution met; --expect new chose that side.
+  -- It checks the ordered operation names and arguments. Responses and model state are not pinned.
   -- It makes the recorded choices in order and explores nothing else. If the code or the
   -- model no longer meets those choices, or offers another outcome there, it fails and
   -- names the first step that differs.
@@ -415,7 +416,7 @@ The reviewer names the side; without `--expect` nothing is written.
   branch-review-rc29f747537ed-case0-old2-new2-as-new : Test
   branch-review-rc29f747537ed-case0-old2-new2-as-new = Case("charge: branch review case 0, witness 2:2", fn () -> {
     let problem = match explore.traced(branch-review-rc29f747537ed-case0-old2-new2-as-new-along([("pay:a", 2, "lost-before")], keyed), fn () -> charge("a")) {
-      | Cons(ExploredRun(RunReturned("declined"), Some((Some(_), _)), _, _), Nil) -> ""
+      | Cons(ExploredRun(RunReturned("declined"), Some((Some(_), _)), _, events), Nil) -> if list-eq-with(eq.for-pair(text.eq, eq.for-list(text.eq)), list.map(events, fn (event) -> match event { | TraceEvent(op, args, _) -> (op, args) }), [("pay", ["\"a\""]), ("lookup", ["\"a\""])]) then "" else "the modeled calls or their arguments changed"
       | Cons(ExploredRun(_, Some((None, why)), _, _), Nil) -> why
       | Cons(ExploredRun(RunReturned(_), _, _, _), Nil) -> "charge returned something else in the recorded condition"
       | Cons(ExploredRun(RunFailed(code), _, _, _), Nil) -> text.join("charge failed in the recorded condition with ", code)
@@ -672,8 +673,7 @@ and the check asks about the Case by the name export gave it.
   $ grep "^-- Run" quoted.jac
   -- Run: jacquard test <the version> "cases.jac" <this file>
 
-A side that returned no value has nothing to pin, and a witness whose two sides return the same
-value would give a Case that passes on both.
+A side that returned no value has nothing to pin. With equal answers the calls can still differ.
 
   $ version crash.jac <<'EOF'
   > charge(key) = match pay(key) { | Accepted -> "paid" | Rejected -> "declined" | Timeout -> text.from-int(div(1, 0)) }
@@ -696,10 +696,37 @@ value would give a Case that passes on both.
     witness differ kind=effect: old execution 2, new execution 2, share 1/4
   exit:1
   $ W=$(grep -m1 "^witness" chatty.txt | sed 's/witness old=\([0-9]*\) new=\([0-9]*\).*/\1:\2/')
-  $ two old.jac chatty.jac --replay chatty.txt --case 0 --witness "$W" --expect new -o no.jac
-  error[E1019]: A behavior review case cannot be exported
-    Cause: both versions return the same value in this condition (they differ in what they ask the model): a Case that pins the result would pass on both
-    Next step: Export a case that replays, ran to a result in the new version, and whose result the policy compares in full; pin other cases by hand.
-  exit:3
-  $ test -e no.jac || echo "nothing written"
-  nothing written
+  $ two old.jac chatty.jac --replay chatty.txt --case 0 --witness "$W" --expect new -o extra.jac
+  exit:0
+  $ jacquard test --strict --no-cache chatty.jac cases.jac extra.jac > new.out
+  $ jacquard test --strict --no-cache old.jac cases.jac extra.jac > old.out
+  [1]
+  $ grep 'modeled calls' old.out
+    - the modeled calls or their arguments changed
+
+A changed argument at a single shared choice is itself an effect difference.
+Both versions return the same answer. The test must detect either direction.
+
+  $ echo 'keyed(body) = service(fn (key) -> "submit", [Done, Refused], body)' > flat.jac
+  $ MODEL=flat.jac version before.jac <<'JAC'
+  > charge(key) = { let _ = pay(key); "done" }
+  > JAC
+  $ MODEL=flat.jac version after.jac <<'JAC'
+  > charge(key) = { let _ = pay(text.join(key, "-other")); "done" }
+  > JAC
+  $ two before.jac after.jac --report arg-diff.txt | grep "witness\|^exit"
+    witness differ kind=effect: old execution 0, new execution 0, share 1/2
+    witness differ kind=effect: old execution 0, new execution 0, share 1/2
+  exit:1
+  $ two before.jac after.jac --replay arg-diff.txt --case 0 --witness 0:0 --expect new -o arg-fixed.jac
+  exit:0
+  $ jacquard test --strict --no-cache after.jac cases.jac arg-fixed.jac > good.out
+  $ jacquard test --strict --no-cache before.jac cases.jac arg-fixed.jac > bad.out
+  [1]
+  $ grep 'modeled calls' bad.out
+    - the modeled calls or their arguments changed
+  $ two before.jac after.jac --replay arg-diff.txt --case 0 --witness 0:0 --expect old -o original.jac
+  exit:0
+  $ jacquard test --strict --no-cache before.jac cases.jac original.jac > good.out
+  $ jacquard test --strict --no-cache after.jac cases.jac original.jac > bad.out
+  [1]

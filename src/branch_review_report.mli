@@ -115,9 +115,10 @@ val export : replay -> expect:Branch_review.side -> (string, Diag.t list) result
     [expect] version's execution made, in order, and checks that the entry returns what that version
     returned. The caller names the side: nothing is chosen for them. The Case explores nothing else,
     and fails naming the first step at which a run leaves the recorded choices. Refused (E1019) when
-    the witness was not reproduced, the chosen side returned no value, both sides return the same
-    value, the policy does not record the result or an outcome on the path in full, a value cannot
-    be written as source, the text does not check with the new version and the cases file, a
-    constructor in it no longer names the recorded identity, or the Case, run once on the [expect]
-    version before it is returned, does not check there or does not yield the pinned result. The
-    command then runs `jacquard test` on the text before writing it; this function does not. *)
+    the witness was not reproduced, the chosen side returned no value, both answers coincide and the
+    ordered operation names and arguments cannot be pinned to distinguish them, the policy does not
+    record the result or an outcome on the path in full, a value cannot be written as source, the
+    text does not check with the new version and the cases file, a constructor in it no longer names
+    the recorded identity, or the Case, run once on the [expect] version before it is returned, does
+    not check there or does not yield the pinned result. The command then runs `jacquard test` on
+    the text before writing it; this function does not. *)

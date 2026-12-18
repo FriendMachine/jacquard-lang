@@ -222,10 +222,11 @@ and may answer "off" where the old one answered "heating". The review passes.
 version's answer. It passes on the fix and fails on the old version.
 
   $ review --replay review.txt --case 0 --witness 2:2 --expect new -o regression.jac
-  $ head -7 regression.jac
+  $ head -8 regression.jac
   -- Regression case exported by `jacquard review branches --replay`.
   -- From case 0, witness 2:2 (differ kind=decision) of branch review eddba2a8621fffd7ce4b0592ad683e919f9be3646f1e4b6f17a7dae4629a4e9f.
   -- It pins the new version's result in the one condition that execution met; --expect new chose that side.
+  -- It checks the ordered operation names and arguments. Responses and model state are not pinned.
   -- It makes the recorded choices in order and explores nothing else. If the code or the
   -- model no longer meets those choices, or offers another outcome there, it fails and
   -- names the first step that differs.

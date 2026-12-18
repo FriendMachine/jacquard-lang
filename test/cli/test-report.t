@@ -1,6 +1,6 @@
 `jacquard test --report FILE` writes the run as JSON (TEST.6): format
 `jacquard-test-report`, version 2. Each test that explored lists its explorations, each with its
-limit, completed, pruned and abandoned paths, and whether it was capped (TEST.10).
+limit, completed, pruned and abandoned paths, and whether it was capped.
 
   $ export JACQUARD_PRELUDE=../../prelude
   $ cat > pay.jac <<'EOF'

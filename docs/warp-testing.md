@@ -388,21 +388,29 @@ PASS example/exploration (1 check)
 handled inside the explored thunk is not an escape: that execution completes with the
 handler's value. Pruning with an empty outcome list is not one either: a pruned path ends the
 execution on purpose, and the exploration still finishes. An abandoned exploration's count is
-not printed on the `PASS` line, which counts only explorations that finished. A failing test is
-not reported as abandoned: a `check.fail` or runtime error inside an explored thunk also leaves
-the exploration unfinished, but the test fails anyway.
+not printed on the `PASS` line, which counts only explorations that finished. A hard failure
+inside an explored thunk (`fail(message)` or a runtime error) also leaves the exploration
+unfinished: the test fails anyway and its `FAIL` line does not mention it, while the `--report`
+file records the exploration as abandoned, with `abandoned_on` naming the path of the execution
+that failed.
 
 One more shape cannot be credited: an operation inside an exploration answered with
 `explore.branch` by a handler *outside* it (for example a world handler between two nested
 `explore.all` calls). The outer exploration then resumes the inner one once per outer outcome,
 and an escape in one of those resumptions is hidden by another that finishes. The runner marks
-such an exploration as resumed by an enclosing exploration; an ordinary run notes it and
-`--strict` does not credit the test. Put the handler inside the inner `explore.all` instead.
+such an exploration as resumed by an enclosing exploration (`explore.all`, `explore.up-to` or
+`explore.traced`); an ordinary run notes it and `--strict` does not credit the test, even when
+every resumption happened to finish. Put the handler inside the inner `explore.all` instead.
+Two resumers are not detected: a handler of your own that resumes one continuation twice
+(outside `explore.all`, around an exploration that is still running), and a property's driver
+resuming a `sample` made inside an exploration. Do not rely on `--strict` to catch an escape in
+those shapes.
 
 The count is the number of executions that finished before the exploration ended, followed by
-one of two words. `complete` means every outcome was explored, including a tree of exactly the
-limit. `capped` means the exploration stopped at its limit with outcomes left; the case fails,
-and the count is the limit, not the size of the tree:
+one of three words. `complete` means every outcome was explored, including a tree of exactly the
+limit. `abandoned` means that, besides the explorations that finished, the case ran one that
+was abandoned (above); a note line names it. `capped` means the exploration stopped at its
+limit with outcomes left; the case fails, and the count is the limit, not the size of the tree:
 
 ```text
 FAIL over-limit/three of four (3 executions explored, capped)

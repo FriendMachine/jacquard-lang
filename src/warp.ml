@@ -42,17 +42,17 @@ type outcome = {
   coverage : Hash.t list;
   cached : bool;
   explored : exploration list;
-      (** TEST.4, TEST.10: the explorations the case began, oldest first, each with its own
-          evidence; empty when it explored nothing (or its lane does not report explorations) *)
+      (** TEST.4: the explorations the case began, oldest first, each with its own evidence; empty
+          when it explored nothing (or its lane does not report explorations) *)
   empty : int;
       (** TEST.9: how many of the explorations the case ran or relies on completed no execution; a
           sum would hide one of them behind another *)
   abandoned : int;
-      (** TEST.10: how many of the explorations the case ran or relies on were abandoned: begun and
-          never finished, because an effect escaped them *)
+      (** how many of the explorations the case ran or relies on were abandoned: begun and never
+          finished, because an effect escaped them *)
 }
 
-(** TEST.10: how one exploration ended *)
+(** how one exploration ended *)
 and exploration_end = Complete | Capped | Abandoned
 
 and exploration = {
@@ -73,8 +73,8 @@ and exploration = {
           outcome: whether every resumption finished cannot be shown, so strict mode does not credit
           it *)
 }
-(** TEST.10: one exploration's evidence, the record the strict judgment, the printed line, the
-    report and the cache all read *)
+(** one exploration's evidence, the record the strict judgment, the printed line, the report and the
+    cache all read *)
 
 let rec path_labels acc = function
   | Value.VCon { name = "cons"; args = [ Value.VText label; rest ]; _ } ->
@@ -269,7 +269,7 @@ let run_thunk_seeded ctx ?(bounds = Round_robin.default_bounds) ~test_run ~progr
     ~test_seed ~schedules ~replay_command (thunk : Value.t) :
     (verdict * Hash.t list * string option, string) result * exploration list =
   let master = Infer_dist.Rng.make test_seed in
-  (* TEST.10: each run explores in a scope of its own, so a repeat is told from more coverage *)
+  (* each run explores in a scope of its own, so a repeat is told from more coverage *)
   let explored = ref [] in
   let rec run index coverage last_verdict =
     if index >= schedules then
@@ -1041,7 +1041,7 @@ let verdict_form (verdict : verdict) : Form.t =
 (* one entry per DISCOVERED test: a group's entry (keyed by the group hash, which
    Merkle-covers every member) holds one outcome per member, display included, so a
    cached hit renders exactly what the cold run rendered *)
-(* TEST.10: one exploration's record, every field named *)
+(* one exploration's record, every field named *)
 let exploration_form (x : exploration) =
   let path head = function
     | None -> []
@@ -1364,7 +1364,7 @@ let rec value_has_prop ctx (v : Value.t) : bool =
 (* per-test coverage collection around a driver call (same swap as run_thunk) *)
 let with_coverage ctx f = Eval.with_fresh_coverage ctx f
 
-(* TEST.9, TEST.10: what a lane's explorations owe a strict run, counted across the run so a value
+(* TEST.9: what a lane's explorations owe a strict run, counted across the run so a value
    computed once still answers to every reader *)
 let exploration_counters ctx =
   let empties_before = Eval.empty_explorations ctx in
@@ -1575,7 +1575,7 @@ let taint_capped ctx ~name ~caps_before ~counters ~attributed_before outcomes =
         };
       ]
   in
-  (* TEST.9, TEST.10: an exploration that completed nothing, or was abandoned, while the test's
+  (* TEST.9: an exploration that completed nothing, or was abandoned, while the test's
      value was being built (a `let` around its cases) belongs to no case; every outcome of the test
      answers for it *)
   let outcomes =
@@ -1764,7 +1764,7 @@ let distinct_executions xs = List.fold_left max 0 (per_run_completed xs)
 (** [total_executions xs] sums completed executions over every exploration of every run. *)
 let total_executions xs = List.fold_left (fun n (x : exploration) -> n + x.completed) 0 xs
 
-(* the printed count: only an exploration that finished is shown here, as before TEST.10; an
+(* the printed count: only an exploration that finished is shown here, as before abandonment was recorded; an
    abandoned one is reported by a note and by strict mode *)
 let explored_detail (xs : exploration list) =
   if not (List.exists finished xs) then ""
@@ -1787,7 +1787,7 @@ let explored_detail (xs : exploration list) =
           Printf.sprintf ", up to %d execution%s explored in one of %d schedules, %s" most
             (plural most) (List.length runs) state
 
-(* TEST.10: why an outcome's explorations do not count: each abandoned one, then one it relies on *)
+(* why an outcome's explorations do not count: each abandoned one, then one it relies on *)
 let abandoned_reasons (o : outcome) =
   let numbered = List.mapi (fun i x -> (i + 1, x)) o.explored in
   let own = List.filter (fun (_, x) -> x.ended = Abandoned) numbered in
@@ -1808,7 +1808,7 @@ let abandoned_reasons (o : outcome) =
         | n -> [ Printf.sprintf "%d more exploration%s abandoned" n (plural n) ]))
   @ if o.abandoned > List.length own then [ "an exploration it relies on was abandoned" ] else []
 
-(* TEST.10: an exploration whose executions an enclosing one continued once per outer outcome *)
+(* an exploration whose executions an enclosing one continued once per outer outcome *)
 let resumed_reasons (o : outcome) =
   let numbered = List.mapi (fun i x -> (i + 1, x)) o.explored in
   match List.filter (fun (_, x) -> x.resumed_outside) numbered with

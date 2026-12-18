@@ -651,7 +651,7 @@ let wire_builtins (ctx : Eval.ctx) : (unit, Diag.t list) result =
           Ok (vbool (Instance_token.same left right))
       | [ _; _ ] -> Ok (vbool false)
       | args -> type_err "instance.same-v0" args);
-  (* TEST.10: the exploration evidence the prelude's explore.up-to reports as it runs: an id when
+  (* the exploration evidence the prelude's explore.up-to reports as it runs: an id when
      it begins, the path of each execution it resumes, each completed and pruned execution, and the
      end. One begun and never ended was abandoned: an effect escaped it. *)
   optional_internal "explore.begin-v0" (fun args ->
@@ -816,9 +816,9 @@ let wire_builtins (ctx : Eval.ctx) : (unit, Diag.t list) result =
                         vlist (List.map event execution.events);
                       ]
                   in
+                  let id = Eval.begin_exploration ctx ~limit:(Some limits.max_executions) in
                   let stopped ~executions ~next_step what =
-                    Eval.note_exploration ctx ~limit:limits.max_executions ~executions
-                      ~complete:false;
+                    Eval.finish_counted_exploration ctx id ~executions ~complete:false;
                     Error
                       (Runtime_err.Diagnostic
                          (Diag.error ~domain:Warp ~code:"E0905"
@@ -854,7 +854,11 @@ let wire_builtins (ctx : Eval.ctx) : (unit, Diag.t list) result =
                         && (String.equal rule name || String.equal rule (effect_ ^ "." ^ name)))
                       hidden
                   in
-                  match Branch_trace.explore ~limits ~emit ~hidden ctx ~world ~body with
+                  match
+                    Branch_trace.explore ~limits ~emit ~hidden
+                      ~on_branch:(fun () -> Eval.exploration_resumes ctx id)
+                      ctx ~world ~body
+                  with
                   | Error error -> Error error
                   | Ok { status; _ } -> (
                       let count = !count in
@@ -868,8 +872,7 @@ let wire_builtins (ctx : Eval.ctx) : (unit, Diag.t list) result =
                                   (explore.all, explore.traced) continued the body down more than \
                                   one path; offer the answers as outcomes of one explore.branch")
                           else (
-                            Eval.note_exploration ctx ~limit:limits.max_executions ~executions:count
-                              ~complete:true;
+                            Eval.finish_counted_exploration ctx id ~executions:count ~complete:true;
                             Ok
                               (Eval.returning_machine_built ctx
                                  (List.fold_left

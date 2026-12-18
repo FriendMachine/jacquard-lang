@@ -332,7 +332,7 @@ val invocation_active : ctx -> bool
 val set_coverage_tracking : ctx -> bool -> unit
 (** [set_coverage_tracking ctx enabled] enables or disables term-reference coverage bookkeeping. *)
 
-(** {2 Exploration evidence (WARP.1, TEST.4, TEST.10)} *)
+(** {2 Exploration evidence (WARP.1, TEST.4)} *)
 
 type exploration_status = Exploring | Explored_complete | Explored_capped | Explored_abandoned
 
@@ -368,9 +368,13 @@ val finish_exploration : ctx -> int -> executions:int -> complete:bool -> unit
 (** [finish_exploration ctx id ~executions ~complete] ends [id]: complete, or stopped at its limit.
 *)
 
-val note_exploration : ctx -> limit:int -> executions:int -> complete:bool -> unit
-(** [note_exploration ctx ~limit ~executions ~complete] records an exploration a native driver began
-    and finished at once; it counts no pruned paths. *)
+val exploration_resumes : ctx -> int -> unit
+(** [exploration_resumes ctx id] says that [id]'s driver takes over a continuation now: each
+    exploration begun after [id] and still exploring is marked resumed from outside. *)
+
+val finish_counted_exploration : ctx -> int -> executions:int -> complete:bool -> unit
+(** [finish_counted_exploration ctx id ~executions ~complete] ends [id], begun by a native driver
+    that counts its own executions and no pruned paths. *)
 
 val exploration_check_failed : ctx -> unit
 (** [exploration_check_failed ctx] records the current path in every open exploration that has no

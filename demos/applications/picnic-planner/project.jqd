@@ -4,5 +4,5 @@
   (namespace picnic)
   (units "model.jac")
   (exports (term picnic.interactive))
-  (deps (dep (as display) (path "../shared") (pin #ce21f29a9c78b8a83c59663db861ca696341313c8c9e20751162ca4969f1e8fa)))
+  (deps (dep (as display) (path "../shared") (pin #e30af9512e722344ae6a8cb77e8f97570252f01e43b7cfe92df08a58a41ffca3)))
   (entries (run demo (units "demo.jac") (grants console) (native)) (run interactive (units "interactive.jac") (grants console) (native)) (test suite (units "tests.jac"))))

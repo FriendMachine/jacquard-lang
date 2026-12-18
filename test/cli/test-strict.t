@@ -359,7 +359,7 @@ part of the suite: it says so and exits 1. An ordinary run is unchanged.
   2 passed, 0 failed, 0 skipped, 0 refused, 0 unfinished
   exit:0
 
-An exploration that an effect escapes is abandoned (TEST.10). Here `abort` leaves
+An exploration that an effect escapes is abandoned. Here `abort` leaves
 `explore.all` on the first path, `abort.or` returns `[]`, and the check holds vacuously,
 although the second path returns 1. An ordinary run passes it with a note; a strict run
 does not credit it, and the report shows the abandoned exploration.
@@ -543,6 +543,28 @@ the other finishes, so it cannot be credited either.
               "resumed_outside": false
               "resumed_outside": true
 
+The same holds when `explore.traced` is the enclosing exploration.
+
+  $ cat > traced.jac <<'EOF'
+  > multi effect Coin where {
+  >   flip : () -> Bool
+  > }
+  > coin-world(body) = handle body() {
+  >   | return v -> v
+  >   | flip() resume k -> k(explore.branch("flip", [True, False]))
+  > }
+  > probe : Test
+  > probe = Case("inner resumed by explore.traced", fn () -> {
+  >   let runs = explore.traced(coin-world, fn () -> abort.or(fn () -> explore.all(fn () ->
+  >     if flip() then abort() else 1), []))
+  >   check.true(True, "vacuous")
+  > })
+  > EOF
+  $ jacquard test --strict --no-cache traced.jac; echo "exit:$?"
+  UNFINISHED probe/inner resumed by explore.traced: exploration 2 was resumed by an enclosing exploration (an operation inside it was answered with explore.branch outside it), so it cannot be shown that every resumption finished
+  0 passed, 0 failed, 0 skipped, 0 refused, 1 unfinished
+  exit:1
+
 An abandoned exploration in a `let` around the cases counts against every case, and one in a
 top-level value counts against every test that reads it.
 
@@ -618,21 +640,47 @@ first failed in (site=index labels, no values).
               "resumed_outside": false
             }
 
-A cache written by an earlier version is not read. An entry for this test in the shape the
-previous cache version wrote (a pass with no exploration recorded) is ignored under its own
-key, and also if it sat under this version's key: the test runs again, and nothing crashes.
+A hard failure (`fail` or a runtime error) inside an explored thunk ends the exploration
+unfinished. The test fails anyway and its line does not mention it; the report records the
+exploration as abandoned on the path of the execution that failed.
 
-  $ member=$(grep -o 'warp-v9|case|[0-9a-f]*' $(grep -l '"example/exploration"' escaped-cache/*.jqd) | sed 's/.*|//')
-  $ test -n "$member"
-  $ mkdir old-cache
-  $ for version in warp-v8 warp-v9; do
-  >   key="$version|case|$member"
-  >   file="old-cache/$(printf '%s' "$key" | sha256sum | cut -d' ' -f1).jqd"
-  >   printf '(test-cache-entry (key "%s") (outcome (display "example/exploration") (verdict (pass 1)) (coverage)))\n' "$key" > "$file"
-  > done
-  $ ls old-cache | wc -l
-  2
-  $ jacquard test --strict --cache-dir old-cache escaped.jac; echo "exit:$?"
+  $ cat > hard.jac <<'EOF'
+  > hard : Test
+  > hard = Case("a hard failure inside", fn () -> {
+  >   let runs = explore.all(fn () -> {
+  >     let a = explore.branch("a", [1, 2])
+  >     if eq(a, 2) then fail("two is wrong") else 1
+  >   })
+  >   ()
+  > })
+  > EOF
+  $ jacquard test --strict --no-cache hard.jac --report hard.json; echo "exit:$?"
+  FAIL hard/a hard failure inside
+    ! two is wrong
+  0 passed, 1 failed, 0 skipped, 0 refused, 0 unfinished
+  exit:1
+  $ grep -E '"(completed|ended|failing_path|abandoned_on|abandoned_exploration|unfinished)"' hard.json
+              "completed": 1,
+              "ended": "abandoned",
+              "failing_path": null,
+              "abandoned_on": [ "a=1" ],
+        "abandoned_exploration": true,
+        "unfinished": [],
+      "unfinished": 0,
+
+A cache written by an earlier version is not read. Earlier versions keyed their entries
+differently, so this version never looks one up; and an entry in the shape the previous version
+wrote (a pass with no exploration recorded), put under this version's own key, is ignored too:
+the test runs again, and nothing crashes.
+
+  $ entry=$(grep -l '"example/exploration"' escaped-cache/*.jqd)
+  $ sed -i 's/ (explorations .*$/))/' "$entry"
+  $ grep -c "explorations" "$entry"
+  0
+  [1]
+  $ grep -o '(outcome (display "example/exploration") (verdict (pass 1))' "$entry"
+  (outcome (display "example/exploration") (verdict (pass 1))
+  $ jacquard test --strict --cache-dir escaped-cache escaped.jac; echo "exit:$?"
   UNFINISHED example/exploration: exploration 1 was abandoned on path [flip=0] after 0 completed executions: an effect escaped it before it finished
   0 passed, 0 failed, 0 skipped, 0 refused, 1 unfinished
   cache: 0 hit, 1 ran

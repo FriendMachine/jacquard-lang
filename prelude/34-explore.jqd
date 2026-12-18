@@ -6,7 +6,7 @@
 ; explore.up-to stops after `limit` executions; an exploration that reaches its
 ; limit before every outcome was explored is a runtime failure (E0905), never a
 ; partial result, so no test can pass on executions it skipped.
-; TEST.10: each exploration reports its evidence to the test runner through hidden
+; each exploration reports its evidence to the test runner through hidden
 ; builtins as it runs: explore.begin-v0 gives it an id, explore.at-v0 names the path
 ; of each execution it resumes, explore.completed-v0 and explore.pruned-v0 count
 ; completed and pruned executions, and explore.note-v1 ends it (and raises the

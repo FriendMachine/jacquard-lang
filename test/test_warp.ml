@@ -148,7 +148,7 @@ let test_cache_entry_roundtrip () =
       note = (if i = 0 then Some "prop: 5 cases" else None);
       coverage;
       cached = false;
-      (* TEST.4, TEST.10: exploration records round-trip, every ending and optional field *)
+      (* TEST.4: exploration records round-trip, every ending and optional field *)
       explored =
         (match i with
         | 0 ->
@@ -159,7 +159,7 @@ let test_cache_entry_roundtrip () =
         | 1 -> [ exploration Warp.Capped 5; exploration Warp.Abandoned 0 ~abandoned_on:[] ]
         | 2 -> [ exploration Warp.Abandoned 1 ~abandoned_on:[ "flip=1" ] ]
         | _ -> []);
-      (* TEST.9, TEST.10: the counts of empty and abandoned explorations round-trip *)
+      (* TEST.9: the counts of empty and abandoned explorations round-trip *)
       empty = (match i with 0 -> 2 | 2 -> 1 | _ -> 0);
       abandoned = (match i with 1 -> 3 | _ -> 0);
     }
@@ -197,7 +197,7 @@ let test_cache_entry_roundtrip () =
    execution counts (TEST.4); and to warp-v8 because a property none of whose cases made a check
    was cached as a pass, and outcomes now record explorations that completed nothing (TEST.9); and
    to warp-v9 because an exploration abandoned by an escaping effect reported nothing, so a cached
-   pass could be vacuous, and outcomes now record one evidence record per exploration (TEST.10).
+   pass could be vacuous, and outcomes now record one evidence record per exploration.
    Entries under every earlier epoch stay readable under their exact keys and are never reused. *)
 let test_cache_version_invalidates_pre_sc17_entries () =
   Alcotest.(check string) "driver cache epoch" "warp-v9" Warp.version;
@@ -243,7 +243,7 @@ let test_cache_version_invalidates_pre_sc17_entries () =
             (Option.is_none (Warp.cache_lookup ~cache_dir:(Some cache_dir) current_key))))
     [ "warp-v1"; "warp-v2"; "warp-v3"; "warp-v4"; "warp-v5"; "warp-v6"; "warp-v7"; "warp-v8" ]
 
-(* TEST.10: an entry written in the warp-v8 shape (one summed explored count) is never read as
+(* an entry written in the warp-v8 shape (one summed explored count) is never read as
    this version's, even under this version's exact key: the runner runs the test again *)
 let test_cache_old_shape_is_ignored () =
   let key = Warp.cache_key_string (Warp.Hermetic ("display", Hash.of_string "old-shape")) in

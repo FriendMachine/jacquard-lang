@@ -224,8 +224,8 @@ type exploration = {
           operation inside this one was answered with [explore.branch] outside it, so its own
           executions were continued once per outer outcome *)
 }
-(** one exploration's evidence (TEST.10): what it was allowed, what it completed and pruned, and how
-    it ended *)
+(** one exploration's evidence: what it was allowed, what it completed and pruned, and how it ended
+*)
 
 type ctx = {
   store : Store.t;
@@ -309,23 +309,22 @@ type ctx = {
       (** TRACE.2: a result a reviewed internal builtin is about to return that it built only from
           fresh data and values this evaluator produced; see {!returning_machine_built}. *)
   mutable explored : exploration list option;
-      (** WARP.1/TEST.4/TEST.10: the explorations begun in this scope, newest first; [None] when no
-          scope is open (an ordinary run), so nothing is kept. The test runner opens one per test
-          case ({!with_fresh_exploration}). *)
+      (** WARP.1/TEST.4: the explorations begun in this scope, newest first; [None] when no scope is
+          open (an ordinary run), so nothing is kept. The test runner opens one per test case
+          ({!with_fresh_exploration}). *)
   open_explorations : (int, exploration) Hashtbl.t;
-      (** TEST.10: explorations begun and not yet judged, by id; an exploration leaves when its
-          scope closes, or when it finishes outside any scope *)
+      (** explorations begun and not yet judged, by id; an exploration leaves when its scope closes,
+          or when it finishes outside any scope *)
   mutable next_exploration : int;
   mutable exploring : exploration list;
-      (** TEST.10: explorations begun, not finished and not yet seen resumed from outside, newest
-          (highest id) first *)
+      (** explorations begun, not finished and not yet seen resumed from outside, newest (highest
+          id) first *)
   mutable abandoned_explorations : int;
-      (** TEST.10: explorations of this whole run that were begun and never finished (an effect such
-          as [abort] escaped them), plus one for each read of a top-level value whose computation
-          saw one *)
+      (** explorations of this whole run that were begun and never finished (an effect such as
+          [abort] escaped them), plus one for each read of a top-level value whose computation saw
+          one *)
   abandoned_values : (Hash.t, unit) Hashtbl.t;
-      (** TEST.10: top-level values whose computation saw an exploration abandoned, as
-          [empty_values] *)
+      (** top-level values whose computation saw an exploration abandoned, as [empty_values] *)
   mutable coverage : (Hash.t, unit) Hashtbl.t;
       (** semantic coverage (W6.8): every store TERM loaded through {!eval_ref} this run — populated
           on the memo-hit path too, so a second test exercising a term still counts it. The test
@@ -874,8 +873,8 @@ let with_fresh_coverage ctx f =
   in
   (result, Hashtbl.fold (fun hash () hashes -> hash :: hashes) mine [])
 
-(** [begin_exploration ctx ~limit] opens one exploration (TEST.10) and returns its id. It is kept in
-    the current scope, if one is open, until the scope closes. *)
+(** [begin_exploration ctx ~limit] opens one exploration and returns its id. It is kept in the
+    current scope, if one is open, until the scope closes. *)
 let begin_exploration ctx ~limit =
   let id = ctx.next_exploration in
   ctx.next_exploration <- id + 1;
@@ -899,17 +898,20 @@ let begin_exploration ctx ~limit =
 let exploration ctx id = Hashtbl.find_opt ctx.open_explorations id
 
 (** [exploration_at ctx id path] records the choice path of the execution about to resume. *)
-let exploration_at ctx id path =
-  (* an exploration begun after [id] and still exploring is inside the continuation [id] resumes
-     now (or was abandoned before): either way it cannot be shown to finish once per resumption.
-     Each is marked once and dropped from the list, so the walk stays linear. *)
+let exploration_resumes ctx id =
+  (* an exploration begun after [id] and still exploring is inside the continuation [id] takes
+     over now (or was abandoned before): either way it cannot be shown to finish once per
+     resumption. Each is marked once and dropped from the list, so the walk stays linear. *)
   let rec mark = function
     | x :: rest when x.xid > id ->
         x.xresumed_outside <- true;
         mark rest
     | rest -> rest
   in
-  ctx.exploring <- mark ctx.exploring;
+  ctx.exploring <- mark ctx.exploring
+
+let exploration_at ctx id path =
+  exploration_resumes ctx id;
   match exploration ctx id with Some x -> x.xat <- Some path | None -> ()
 
 (** [exploration_completed ctx id] counts one completed execution. *)
@@ -942,16 +944,15 @@ let finish_exploration ctx id ~executions ~complete =
       if not complete then ctx.capped_explorations <- ctx.capped_explorations + 1;
       if complete && executions = 0 then ctx.empty_explorations <- ctx.empty_explorations + 1
 
-(** [note_exploration ctx ~limit ~executions ~complete] records one exploration that a native driver
-    began and finished at once (explore.traced); it counts no pruned paths. *)
-let note_exploration ctx ~limit ~executions ~complete =
-  let x = exploration ctx (begin_exploration ctx ~limit:(Some limit)) in
-  Option.iter
-    (fun x ->
+(** [finish_counted_exploration ctx id ~executions ~complete] ends [id], begun by a native driver
+    (explore.traced) that counts its executions itself and no pruned paths. *)
+let finish_counted_exploration ctx id ~executions ~complete =
+  match exploration ctx id with
+  | Some x ->
       x.xcompleted <- executions;
       x.xpruned <- None;
-      finish ctx x ~executions ~complete)
-    x
+      finish ctx x ~executions ~complete
+  | None -> finish_exploration ctx id ~executions ~complete
 
 (** [exploration_check_failed ctx] records, for every exploration open now that has none yet, the
     path of the execution in which a check just failed. Only an exploration that later finishes
@@ -962,7 +963,7 @@ let exploration_check_failed ctx =
     (fun _ x -> if x.xstatus = Exploring && x.xfailing = None then x.xfailing <- x.xat)
     ctx.open_explorations
 
-(* TEST.10: a failed check performed while an exploration is open names the path it failed on.
+(* a failed check performed while an exploration is open names the path it failed on.
    Only the prelude's own [check] operation counts, by its frozen identity. *)
 let check_op = lazy (Prelude_identity.pinned_identity "check" Resolve.KOp)
 
@@ -2584,7 +2585,7 @@ let rec eval_ref ctx ~trusted (h : Hash.t) (kind : Kernel.refkind) (k : kont) : 
                   in
                   if ctx.empty_explorations > empties_at_start then
                     Hashtbl.replace ctx.empty_values h ();
-                  (* TEST.10: a top-level computation runs to its end in isolation, so an
+                  (* a top-level computation runs to its end in isolation, so an
                      exploration it began and did not finish was abandoned *)
                   if ctx.next_exploration > first_exploration then begin
                     let begun =
